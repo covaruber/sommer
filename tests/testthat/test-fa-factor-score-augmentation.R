@@ -10,6 +10,10 @@ test_that("fixed-shape heterogeneous/homogeneous FA augmentation matches the mar
     }
     marginal <- fit("none")
     augmented <- fit("fixed-shape")
+    expect_equal(as.numeric(augmented$monitor[, ncol(augmented$monitor)]),
+                 as.numeric(unlist(augmented$covPar)), tolerance=1e-8)
+    expect_equal(as.numeric(augmented$monitorNative[, ncol(augmented$monitorNative)]),
+                 augmented$covParNative$estimate, tolerance=1e-8)
     expect_true(marginal$convergence)
     expect_true(augmented$convergence)
     expect_equal(tail(as.numeric(augmented$llik), 1L), tail(as.numeric(marginal$llik), 1L), tolerance=1e-8)

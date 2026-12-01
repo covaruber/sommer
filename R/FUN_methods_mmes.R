@@ -784,6 +784,36 @@ rotate_back_mmes <- function(object){
   .covparams_mmes(object, term)
 }
 
+.covparams_monitor_native <- function(object){
+  counts <- lengths(object$covPar)
+  monitor <- object$monitor
+  if(!is.matrix(monitor) || nrow(monitor) != sum(counts)){
+    stop("monitor dimensions do not match the fitted covariance parameters.",
+         call.=FALSE)
+  }
+  keys <- c("term", "factor", "section", "parameter")
+  reference <- object$covParNative[, keys, drop=FALSE]
+  labels <- apply(reference, 1L, function(row){
+    paste(row[!is.na(row) & nzchar(row)], collapse=":")
+  })
+  out <- matrix(NA_real_, nrow(reference), ncol(monitor),
+                dimnames=list(labels, colnames(monitor)))
+  groups <- rep(seq_along(counts), counts)
+  snapshot <- structure(list(covStruct=object$covStruct,
+    remlOmissions=object$remlOmissions), class="mmes")
+  for(iteration in seq_len(ncol(monitor))){
+    snapshot$covPar <- split(as.numeric(monitor[, iteration]), groups)
+    names(snapshot$covPar) <- names(object$covPar)
+    reported <- .covparams_mmes(snapshot)
+    if(!identical(reported[, keys, drop=FALSE], reference)){
+      stop("Native reporting callback changed output shape at monitor iteration ",
+           iteration, ".", call.=FALSE)
+    }
+    out[, iteration] <- reported$estimate
+  }
+  out
+}
+
 .covparams_mmes_se <- function(object, term=NULL, rel_step=1e-6){
   if(inherits(object,"mmes.nonlinear"))
     return(.nonlinear_covparams_se(object,term,rel_step))

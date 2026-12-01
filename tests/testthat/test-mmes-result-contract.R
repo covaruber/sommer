@@ -8,7 +8,7 @@ test_that("the documented result schema remains stable", {
     "randomMetadata", "randomRelationships", "predictionSettings",
     "Dtable", "partitions", "partitionsX",
     "nobs", "npar", "llik", "AIC", "BIC", "deviance", "dispersion",
-    "REML", "likelihoodMethod", "convergence", "monitor",
+    "REML", "likelihoodMethod", "convergence", "monitor", "monitorNative",
     "theta", "covPar", "covParNative", "covParCovariance", "covStruct",
     "vcParams", "theta_se", "InfMat", "Ci", "Ci_11", "Cchol", "VarU",
     "uPevList", "toBoundary", "remlOmissions",
@@ -79,6 +79,8 @@ test_that("fitted model routes share the documented result fields", {
     expect_equal(fits[[name]]$linear.predictors, fitted(fits[[name]]), info=name)
     expect_identical(fits[[name]]$family$family, "gaussian", info=name)
     expect_null(fits[[name]]$nonlinearParameters, info=name)
+    expect_equal(as.numeric(fits[[name]]$monitorNative[, ncol(fits[[name]]$monitorNative)]),
+                 fits[[name]]$covParNative$estimate, tolerance=1e-8, info=name)
   }
   for(name in c("glm", "glmm", "nonlinear", "nonlinear_mixed", "nonlinear_glmm")){
     expect_equal(fits[[name]]$AIC, AIC(fits[[name]]), info=name)

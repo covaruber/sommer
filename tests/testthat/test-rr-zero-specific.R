@@ -55,6 +55,23 @@ test_that("homogeneous fam preserves the former RR covariance family", {
   list(data=dataset, relationship=relationship, precision=precision)
 }
 
+test_that("pure-AI latent RR reports natural and native monitor histories", {
+  dataset <- .rr_test_data()$data
+  dataset$response <- dataset$response * 10
+  fit <- sommer:::.mmes_dispatch(response~environment,
+    random=~vsm(rrm(environment, 1L), ism(id)), data=dataset,
+    control=sommer:::.mmes_control_internal(solve=list(method="cholmod"),
+      update=list(blendWeight=0), convergence=list(maxIters=4L),
+      diagnostics=list(verbose=FALSE, dateWarning=FALSE)))
+  expect_true(fit$engineDiagnostics$latentReducedRank)
+  expect_equal(as.numeric(fit$monitor[, ncol(fit$monitor)]),
+               as.numeric(unlist(fit$covPar)), tolerance=1e-8)
+  expect_equal(as.numeric(fit$monitorNative[, ncol(fit$monitorNative)]),
+               fit$covParNative$estimate, tolerance=1e-8)
+  expect_equal(ncol(fit$monitorNative), ncol(fit$monitor))
+  expect_gt(nrow(fit$monitorNative), nrow(fit$monitor))
+})
+
 test_that("zero-specific RR matches independent observation-space REML", {
   example <- .rr_test_data()
   dataset <- example$data

@@ -1,6 +1,9 @@
 
 pmonitor <- function(object,...){
-  x <- object$monitor
+  x <- object$monitorNative
+  if(is.null(x)){
+    x <- .covparams_monitor_native(object)
+  }
   mmin <- min(x)
   mmax <- max(x)
   plot(x[1,], type="l", ylim=c(mmin,mmax))

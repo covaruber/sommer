@@ -209,8 +209,8 @@
         stats::setNames(factorPar, shape$par_names[-1L]))
       monitorBase <- result$monitor[vcStart[newIndices[1L]], , drop=FALSE]
       monitorRows[[term]] <- rbind(
-        as.numeric(monitorBase) + log(mapping$normalization),
-        matrix(shape$par[-1L], nrow=length(shape$par)-1L,
+        as.numeric(monitorBase) * mapping$normalization,
+        matrix(factorPar, nrow=length(shape$par)-1L,
                ncol=ncol(monitorBase))
       )
       originalCovStruct[[term]]$par[-1L] <- shape$par[-1L]

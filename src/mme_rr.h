@@ -2,6 +2,7 @@
 #define SOMMER_MME_RR_H
 #include "mme_progress.h"
 #include "mme_control_r.h"
+#include "mme_direct_covariance.h"
 
 #include <functional>
 #include <Eigen/SparseLU>
@@ -1150,39 +1151,10 @@ inline Rcpp::List fitReducedRank(
     for(int term = 0; term < terms; ++term) {
       const arma::uword first = offsets[term];
       const arma::uword last = offsets[term + 1] - 1;
-      jacobian(first) = std::exp(fitted(first));
-      const Rcpp::List descriptor = descriptors[term];
-      const Rcpp::List factors = descriptor["factors"];
-      for(int axis = 0; axis < factors.size(); ++axis) {
-        const Rcpp::List factor = factors[axis];
-        const int start = Rcpp::as<int>(factor["par_start"]) - 1;
-        const int end = Rcpp::as<int>(factor["par_end"]) - 1;
-        if(end < start) { continue; }
-        const Rcpp::List report = factor["report"];
-        if(Rcpp::as<std::string>(report["backend"]) != "builtin") {
-          Rcpp::stop("Reduced-rank standard errors require builtin reporting transforms.");
-        }
-        const Rcpp::CharacterVector transform = report["transform"];
-        const Rcpp::NumericVector lower = report["lower"];
-        const Rcpp::NumericVector upper = report["upper"];
-        for(int local = 0; local <= end - start; ++local) {
-          const arma::uword index = first + static_cast<arma::uword>(start + local);
-          const double value = fitted(index);
-          const std::string code = Rcpp::as<std::string>(transform[local]);
-          if(code == "exp") {
-            jacobian(index) = std::exp(value);
-          } else if(code == "tanh") {
-            const double transformed = std::tanh(value);
-            jacobian(index) = 1.0 - transformed * transformed;
-          } else if(code == "bounded_logit") {
-            const double logistic = value >= 0.0 ? 1.0 / (1.0 + std::exp(-value))
-              : std::exp(value) / (1.0 + std::exp(value));
-            jacobian(index) = (upper[local] - lower[local]) * logistic * (1.0 - logistic);
-          } else if(code != "identity") {
-            Rcpp::stop("Unknown reduced-rank reporting transform: " + code);
-          }
-        }
-      }
+      arma::vec localJacobian;
+      directReportParameters(descriptors[term], fitted.subvec(first, last),
+                             1.0, localJacobian);
+      jacobian.subvec(first, last) = localJacobian;
     }
     arma::mat jacobianFree(parameterCount, free.n_elem, arma::fill::zeros);
     for(arma::uword i = 0; i < free.n_elem; ++i) {
@@ -1202,7 +1174,20 @@ inline Rcpp::List fitReducedRank(
   result["InfMatInv"] = uncertainty;
   result["theta_se"] = uncertainty;
   result["dLu"] = 2.0 * score;
-  result["monitor"] = parameterHistory;
+  arma::mat reportedHistory = parameterHistory;
+  for(int term = 0; term < terms; ++term) {
+    const arma::uword first = offsets[term];
+    const arma::uword last = offsets[term + 1] - 1;
+    for(arma::uword iteration = 0; iteration < parameterHistory.n_cols; ++iteration) {
+      arma::vec localJacobian;
+      // RR working scales already include the response variance.
+      reportedHistory.submat(first, iteration, last, iteration) =
+        directReportParameters(descriptors[term],
+          parameterHistory.submat(first, iteration, last, iteration),
+          1.0, localJacobian);
+    }
+  }
+  result["monitor"] = reportedHistory;
   result["llik"] = likelihoodHistory;
   result["normMonitor"] = normHistory;
   result["percDelta"] = changeRatioHistory;

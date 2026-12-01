@@ -154,6 +154,30 @@ atm <- function(x, levs, values=NULL, fixed=NULL){
 }
 
 ism <- function(x){
+  expression <- substitute(x)
+  while(is.call(expression) && identical(expression[[1L]], as.name("(")))
+    expression <- expression[[2L]]
+  if(is.call(expression) && identical(expression[[1L]], as.name(":"))){
+    enclos <- parent.frame()
+    factor_operands <- function(term){
+      if(is.call(term) && identical(term[[1L]], as.name("(")))
+        return(factor_operands(term[[2L]]))
+      if(is.call(term) && identical(term[[1L]], as.name(":")))
+        return(factor_operands(term[[2L]]) && factor_operands(term[[3L]]))
+      is.factor(eval(term, envir=enclos))
+    }
+    if(!factor_operands(expression)){
+      stop(
+        paste0(
+          "Invalid colon interaction in ism(): all operands must be factors. ",
+          "With non-factor operands, R evaluates ':' as a numeric sequence, ",
+          "not a grouping interaction. Convert grouping variables to factors ",
+          "or use interaction(..., drop=TRUE) explicitly."
+        ),
+        call. = FALSE
+      )
+    }
+  }
   expr <- as.character(substitute(x))
   dummy <- .cov_dummy(x, expr)
   q <- ncol(dummy)

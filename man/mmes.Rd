@@ -129,7 +129,7 @@ A fitted object of class \code{mmes}. All fitted models contain these shared
     \item{Fit statistics}{\code{nobs}, \code{npar}, \code{llik},
       \code{AIC}, \code{BIC}, \code{deviance}, \code{dispersion},
       \code{REML}, \code{likelihoodMethod}, \code{convergence},
-      \code{monitor}.}
+      \code{monitor}, \code{monitorNative}.}
     \item{Covariance and uncertainty}{\code{theta}, \code{covPar},
       \code{covParNative}, \code{covParCovariance}, \code{covStruct},
       \code{vcParams}, \code{theta_se}, \code{InfMat}, \code{Ci},
@@ -177,6 +177,12 @@ A fitted object of class \code{mmes}. All fitted models contain these shared
     \item{\code{llik}, \code{AIC}, \code{BIC}, \code{convergence},
       \code{monitor}}{likelihood, information criteria, convergence flag and
       the iteration history.}
+    \item{\code{monitorNative}}{native-scale covariance-parameter history,
+      computed with the same reporting callbacks as \code{covParNative}.
+      Rows follow the order of \code{covParNative}; columns retain the
+      iterations in \code{monitor}. The original \code{monitor} remains in
+      reported parameter coordinates. No per-iteration standard errors are
+      computed.}
     \item{\code{data}, \code{obsInfo}, \code{y}, \code{Dtable}}{retained
       data, the missing-data audit, the response and the factor table used
       by \code{predict()}.}

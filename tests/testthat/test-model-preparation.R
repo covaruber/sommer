@@ -15,6 +15,30 @@ test_that("formula helpers preserve nested calls and formula environments", {
   expect_identical(sommer:::.mmes_eval_model_expr(quote(x), data, environment), data$x)
 })
 
+test_that("ism rejects non-factor colon operands before evaluating the interaction", {
+  data("DT_expdesigns", package="enhancer")
+  data <- aggregate(yield ~ set + male + female + rep,
+    data=DT_expdesigns$car1, FUN=mean)
+  for(name in c("set", "rep", "male", "female"))
+    data[[paste0(name, "f")]] <- factor(data[[name]])
+
+  message <- "all operands must be factors.*numeric sequence.*interaction"
+  expect_no_warning(expect_error(
+    mmes(yield ~ setf + setf:repf,
+      random=~vsm(ism(set:femalef:malef)) + vsm(ism(set:malef)),
+      data=data, control=mmes_control(diagnostics=list(verbose=FALSE))),
+    message))
+  expect_no_warning(expect_error(with(data, ism((set:malef))), message))
+
+  design <- with(data, ism(setf:femalef:malef)$Z)
+  explicit <- with(data,
+    ism(interaction(set, femalef, malef, drop=TRUE, sep=":"))$Z)
+  expect_equal(dim(design), c(24L, 12L))
+  expect_equal(as.matrix(tcrossprod(design)), as.matrix(tcrossprod(explicit)))
+  x <- data$set
+  expect_equal(as.matrix(ism(x)$Z), matrix(x, ncol=1L, dimnames=list(NULL, "x")))
+})
+
 test_that("weight preparation preserves filtered and cached PQL precision", {
   prepare <- sommer:::.mmes_prepare_weights
   keep <- c(TRUE, FALSE, TRUE, TRUE)

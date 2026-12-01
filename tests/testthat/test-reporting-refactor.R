@@ -110,6 +110,61 @@ test_that("native reporting callbacks must preserve their output shape", {
   expect_error(covparams_mmes_se(fit), "changed output shape")
 })
 
+test_that("native monitor reuses reporting callbacks and preserves iteration order", {
+  factor <- list(par_start=2L, par_end=2L, native_report=list(
+    backend="R", fun=function(scale, par, factor, absorb_scale){
+      c(variance=scale, covariance=scale * par, second_variance=scale * par^2)
+    }))
+  fit <- structure(list(covStruct=list(a=list(factors=list(factor))),
+    covPar=list(a=c(4, 0.5)),
+    monitor=matrix(c(2, -0.25, 4, 0.5), nrow=2L,
+      dimnames=list(c("sigma2", "shape"), c("1", "2")))), class="mmes")
+  fit$covParNative <- covparams_mmes(fit)
+  original <- fit$monitor
+  native <- sommer:::.covparams_monitor_native(fit)
+  expect_equal(unname(native), matrix(c(2, -0.5, 0.125, 4, 2, 1), nrow=3L))
+  expect_identical(colnames(native), colnames(original))
+  expect_identical(rownames(native),
+                   paste("a", "factor1", fit$covParNative$parameter, sep=":"))
+  expect_identical(fit$monitor, original)
+  expect_equal(native[, 2L], fit$covParNative$estimate, ignore_attr=TRUE)
+  fit$monitor <- original[, 2L, drop=FALSE]
+  expect_equal(dim(sommer:::.covparams_monitor_native(fit)), c(3L, 1L))
+
+  fit$monitor <- original
+  fit$covStruct[[1L]]$factors[[1L]]$native_report$fun <-
+    function(scale, par, factor, absorb_scale) c(changed=scale)
+  expect_error(sommer:::.covparams_monitor_native(fit), "changed output shape")
+  fit$monitor <- matrix(1, 1L, 1L)
+  expect_error(sommer:::.covparams_monitor_native(fit), "monitor dimensions")
+})
+
+test_that("pmonitor plots native history rather than reported coordinates", {
+  fit <- reportingRefactorFit()
+  fit$monitor <- matrix(c(1, 2, 3, 1.7, 2, 1), nrow=3L)
+  fit$covParNative <- covparams_mmes(fit)
+  fit$monitorNative <- sommer:::.covparams_monitor_native(fit)
+  fit$monitor[] <- -100
+  plotted <- list()
+  labels <- NULL
+  draw <- pmonitor
+  environment(draw) <- list2env(list(
+    plot=function(x, ...) plotted[[length(plotted) + 1L]] <<- x,
+    par=function(...) NULL,
+    legend=function(x, legend, ...) labels <<- legend
+  ), parent=environment(pmonitor))
+  draw(fit)
+  expect_equal(do.call(rbind, plotted), unname(fit$monitorNative),
+               ignore_attr=TRUE)
+  expect_identical(labels, rownames(fit$monitorNative))
+  fit$monitor <- matrix(c(1, 2, 3, 1.7, 2, 1), nrow=3L)
+  fit$monitorNative <- NULL
+  plotted <- list()
+  draw(fit)
+  expect_equal(do.call(rbind, plotted),
+               unname(sommer:::.covparams_monitor_native(fit)), ignore_attr=TRUE)
+})
+
 test_that("random-effect outputs share the original response scale", {
   set.seed(214)
   dataset <- data.frame(id=factor(rep(seq_len(8L), each=3L)))

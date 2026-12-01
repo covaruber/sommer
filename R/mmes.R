@@ -1587,6 +1587,7 @@
   }else{
     res$covParNative <- get(".covparams_mmes_se", mode="function")(res)
   }
+  res$monitorNative <- .covparams_monitor_native(res)
   finishThreads(res, threadScope, verbose)
 }
 
