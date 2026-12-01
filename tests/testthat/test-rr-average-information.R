@@ -181,9 +181,14 @@ test_that("latent RR updates honor step weights and retain an iteration history"
   for(fit in list(full, half)){
     progress <- fit$engineDiagnostics$iterationProgress
     expect_equal(unname(progress[2L, "trustAlpha"]), trustScale, tolerance=1e-8)
-    expect_equal(as.numeric(fit$monitor[freeInitial, 2L] - fit$monitor[freeInitial, 1L]),
+    expect_equal(as.numeric(unlist(fit$covParWorking, use.names=FALSE)[freeInitial] -
+                              unlist(initial$covParWorking, use.names=FALSE)[freeInitial]),
                  as.numeric(direction * trustScale * progress[2L, "lineAlpha"]),
                  tolerance=1e-8)
+    expect_equal(as.numeric(fit$monitor[, 1L]),
+                 unlist(initial$covPar, use.names=FALSE), tolerance=1e-8)
+    expect_equal(as.numeric(fit$monitor[, 2L]),
+                 unlist(fit$covPar, use.names=FALSE), tolerance=1e-8)
   }
   expect_gt(ncol(full$monitor), 1L)
   expect_equal(ncol(full$monitor), length(full$llik))
