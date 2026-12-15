@@ -39,7 +39,7 @@
     fileext=if(.Platform$OS.type == "windows") ".exe" else "")
   on.exit(unlink(binary), add=TRUE)
   flags <- if(strict) c("-Wall", "-Wextra", "-pedantic") else "-w"
-  args <- c("-std=c++11", "-O0", flags,
+  args <- c(if(eigen) "-std=c++14" else "-std=c++11", "-O0", flags,
     if(eigen) paste0("-I", shQuote(include)), shQuote(source), "-o", shQuote(binary))
   output <- suppressWarnings(system2(compiler, args, stdout=TRUE, stderr=TRUE))
   if(!is.null(attr(output, "status"))){
