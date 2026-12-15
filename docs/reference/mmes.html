@@ -223,6 +223,10 @@ modeling situation.</p>
 <dd><p>A formula specifying the <strong>random effects</strong>, e.g.,
   <em>random = ~ genotype + year</em>. A simple random term that is not wrapped
   in <code><a href="vsm.html">vsm</a></code> is treated as an identity-covariance random effect.</p>
+<p>For factors, <code>random = ~ site:entry</code> drops unobserved combinations,
+  whereas <code>random = ~ vsm(ism(site), ism(entry))</code> retains all
+  combinations of the observed levels. Prediction standard errors can
+  differ even when predicted values agree.</p>
 <p>The <code><a href="vsm.html">vsm</a></code> function is the main interface for specifying structured
   covariance models for random effects. Its current covariance model is</p>
 <p>$$G = \sigma^2 (K_1 \otimes K_2 \otimes \cdots \otimes K_m) \otimes A,$$</p>

@@ -81,17 +81,16 @@
 <dd><p>a mixed model of class <code>"mmes"</code></p></dd>
 
  <dt>Dtable</dt>
-<dd><p>a table specifying the terms to be included or averaged.</p>
-<p>An "include" term uses the cells matching each prediction row. For
-  categorical random effects these are mapped within the fitted term, including
-  fitted cells without records. Numeric fixed terms retain their evaluated
-  covariate values rather than being replaced by indicators.</p>
-<p>An "include and average" term means that the included cells of that effect are averaged: each prediction row is divided by the number of cells of the term present with it (for fixed terms this count includes the reference cells absorbed in the intercept).</p>
-<p>An "average" term alone averages over the selected factor levels. For
-  categorical terms the weights are 1/#levels; numeric fixed terms are
-  evaluated at their covariate settings before averaging.</p>
-<p>If a term is not considered "include" or "average" is then totally ignored in the BLUP and SE calculation.</p>
-<p>The default rule to invoke when the user doesn't provide the Dtable is to include and average all terms that match the argument D.</p>
+<dd><p>an optional table of term-level rules. With <code>Dtable=NULL</code>,
+  the rules in Details are applied. To override them, edit the <code>Dtable</code>
+  returned by a prediction and pass it back with the same <code>D</code>.</p>
+<p><code>include=TRUE</code> matches the term to each prediction row using the
+  variables it shares with <code>D</code>. With <code>average=TRUE</code> as well,
+  the remaining variables are averaged. For example, with <code>D="entry"</code>,
+  an included and averaged <code>site:entry</code> term contributes the mean
+  across sites for that entry, not the mean across all entries.
+  <code>average=TRUE</code> alone averages the entire term. Both flags
+  <code>FALSE</code> omit the term. The fitted intercept is included automatically.</p>
 <p>Dtable contains only term-level rules, not level selections or numeric
   settings. Supply these through the <code>levels</code> argument; resolved
   settings are returned separately as <code>levels</code>. A <code>levels</code> column
@@ -112,10 +111,13 @@
 <p></p></dd>
 
  <dt>D</dt>
-<dd><p>a character string specifying the variable used to extract levels for the rows of the D matrix and its construction. Alternatively, the D matrix (of class dgCMatrix) specifying the matrix to be used for the predictions directly.</p></dd>
+<dd><p>a character string naming the variables that define the prediction
+  rows, for example <code>"entry"</code> or <code>"site:entry"</code>. Alternatively,
+  supply a prediction matrix directly, with one column per fitted coefficient.</p></dd>
 
  <dt>levels</dt>
-<dd><p>an optional named list whose names are values of <code>Dtable$term</code>.
+<dd><p>an optional named list of settings for terms in <code>Dtable$term</code>
+  and, optionally, a list named <code>average</code> for factor-wide averaging.
   Selections and resolved numeric settings are returned separately as
   <code>levels</code>, and can be reused alongside the returned <code>Dtable</code>. NULL
   entries mean unrestricted factor levels or default numeric settings. Levels
@@ -132,7 +134,15 @@
   may include levels without records (e.g. levels only present in <code>Gu</code>).
   For other included or averaged terms, only the listed levels enter the
   inclusion or the average. Restrictions are term-specific: selecting levels
-  of <code>V</code> does not automatically restrict <code>V:N</code>.</p></dd>
+  of <code>V</code> does not automatically restrict <code>V:N</code>.</p>
+<p>For the default grid, <code>levels=list(average=list(rep=NULL))</code> adds
+  <code>rep</code> to the averaging set with equal weights. To weight a factor
+  across all terms, use, for example,
+  <code>levels=list(average=list(site=c(A=1, B=3)))</code>. Give one finite
+  weight per level in factor order, followed by any additional fitted levels
+  from <code>Gu</code>, or name the weights by level. Levels omitted from a named
+  vector receive weight zero. Only factors outside <code>D</code> can be specified
+  here.</p></dd>
 
  <dt>sed</dt>
 <dd><p>if <code>TRUE</code>, return the matrix of standard errors of differences
@@ -219,8 +229,32 @@
   formula offsets are not added automatically. These are not future-response
   prediction intervals. Older direct fits lacking retained covariance inputs
   must be refitted.</p>
-<p>This function allows to produce predictions specifying those variables that define the margins of the hypertable to be predicted (argument D). Predictions are obtained for each combination of values of the specified variables that is present in the data set used to fit the model. See vignettes for more details.</p>
-<p>For a rank-reduced fit, <code>predict(fit, D="locale:cultivar",
+<p><strong>Default prediction rules.</strong> With character <code>D</code>,
+  <code>Dtable=NULL</code> and <code>observed=FALSE</code>, the variables in <code>D</code>
+  define the prediction grid. The first variable varies fastest.</p><ol><li><p>The averaging set contains factors in fixed or sparse terms
+    outside <code>D</code>, except those with a random main effect. For example,
+    <code>random=~rep</code> or <code>random=~vsm(ism(rep))</code> removes <code>rep</code>
+    from automatic averaging, but <code>random=~site:rep</code> does not.
+    Factors named in <code>levels$average</code> are added to the set.</p></li>
+<li><p>Other factors outside <code>D</code> are ignored, including <code>units</code>.
+    Missing-value terms (<code>mv</code>) are always dropped.</p></li>
+<li><p>Fixed and sparse terms are always used. They are averaged over
+    every factor outside <code>D</code>, even those in the ignored set.
+    Reference levels absorbed in the intercept count in these averages.</p></li>
+<li><p>A random term contributes only if every factor in it is in
+    <code>D</code> or the averaging set. For example, with fixed <code>site</code>,
+    random <code>entry + site:entry</code> and <code>D="entry"</code>, both random
+    terms contribute. With <code>D="site"</code>, neither contributes.</p></li>
+<li><p>Covariates do not exclude a term. Unless overridden, covariates
+    outside <code>D</code> are evaluated at their means in the retained fitting
+    data. This applies to fixed and random terms, including a random
+    slope such as <code>vsm(ism(x), ism(entry))</code>.</p></li>
+<li><p>Factor levels receive equal weights by default. Supplied weights
+    are not rescaled. A term without the weighted factor, including the
+    intercept, is multiplied by the sum of its weights. Weights of
+    <code>c(1, 3)</code> therefore give four times the predictions obtained with
+    <code>c(0.25, 0.75)</code>. A note reports any sum different from one.</p></li>
+</ol><p>For a rank-reduced fit, <code>predict(fit, D="locale:cultivar",
   observed=TRUE)</code> constructs sparse averages directly from retained observed
   combinations, without generating the locale-by-cultivar Cartesian product.
   Returned rows are ordered by first appearance unless <code>levels</code> specifies
@@ -239,13 +273,12 @@
 <p>For categorical structured random terms, the fitted covariance-coordinate
   and main-effect levels define the genetic prediction weights, even when a
   cell has no observations. The <code>levels</code> argument can additionally request
-  fitted levels present only in <code>Gu</code>. Unsupported random designs that
-  cannot be mapped for all prediction rows produce a warning; an explicit
-  <code>D</code> matrix can be used for these designs.</p>
+  fitted levels present only in <code>Gu</code>. Use an explicit <code>D</code> matrix
+  for designs whose fitted levels cannot be mapped to the prediction rows.</p>
 <p>Numeric fixed terms, including factor-by-covariate interactions, are
   evaluated using the fitted fixed formula and contrasts. Unless overridden,
   each numeric variable is set to its mean in the retained fitting data.
-  Factor levels are equally weighted when averaged. Thus an averaged
+  With equal weights, an averaged
   <code>Env:cov</code> term with one slope per environment uses
   <code>mean(cov)/nlevels(Env)</code> for each slope, not <code>1/nlevels(Env)</code>.</p>
 <p>Write \(D=[L_b,L_u]\). The target is \(t=L_b\beta+L_u u\) and its
@@ -425,7 +458,7 @@
 <dd><p>the compact table specifying the terms to include and terms to be averaged.</p></dd>
 
   <dt>levels</dt>
-<dd><p>the named list of level selections and resolved numeric settings
+<dd><p>the named list of level selections, averaging weights and resolved numeric settings
   used to construct D. Numeric defaults on the regular prediction path are
   retained-data means. With <code>observed=TRUE</code>, fixed numeric contributions
   remain empirical within-group averages; numeric overrides require explicit
@@ -473,64 +506,20 @@
 <span></span>
 <span><span class="va">m3</span> <span class="op">&lt;-</span> <span class="fu"><a href="postPEV.html">postPEV</a></span><span class="op">(</span><span class="va">m3</span>, mode <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
 <span> </span>
-<span><span class="co">#############################</span></span>
-<span><span class="co">## predict means for nitrogen</span></span>
-<span><span class="co">#############################</span></span>
-<span><span class="va">Dt</span> <span class="op">&lt;-</span> <span class="va">m3</span><span class="op">$</span><span class="va">Dtable</span>; <span class="va">Dt</span></span>
-<span><span class="co"># first fixed effect just average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">1</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="co"># second fixed effect include</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">2</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="co"># third fixed effect include and average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">3</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">3</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span></span>
+<span><span class="co">## Nitrogen means average V and the V part of V:N.</span></span>
+<span><span class="va">nitrogen</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">m3</span>, D<span class="op">=</span><span class="st">"N"</span><span class="op">)</span></span>
+<span><span class="va">nitrogen</span><span class="op">$</span><span class="va">Dtable</span></span>
+<span><span class="va">nitrogen</span><span class="op">$</span><span class="va">pvals</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">m3</span>, D<span class="op">=</span><span class="st">"V"</span><span class="op">)</span><span class="op">$</span><span class="va">pvals</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">m3</span>, D<span class="op">=</span><span class="st">"N:V"</span><span class="op">)</span><span class="op">$</span><span class="va">pvals</span></span>
 <span></span>
-<span><span class="va">pp</span><span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span>object<span class="op">=</span><span class="va">m3</span>, Dtable<span class="op">=</span><span class="va">Dt</span>, D<span class="op">=</span><span class="st">"N"</span><span class="op">)</span></span>
-<span><span class="va">pp</span><span class="op">$</span><span class="va">pvals</span></span>
-<span></span>
-<span><span class="co">#############################</span></span>
-<span><span class="co">## predict means for variety</span></span>
-<span><span class="co">#############################</span></span>
-<span></span>
-<span><span class="va">Dt</span> <span class="op">&lt;-</span> <span class="va">m3</span><span class="op">$</span><span class="va">Dtable</span>; <span class="va">Dt</span></span>
-<span><span class="co"># first fixed effect include</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">1</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="co"># second fixed effect just average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">2</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="co"># third fixed effect include and average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">3</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">3</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span></span>
-<span></span>
-<span><span class="va">pp</span><span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span>object<span class="op">=</span><span class="va">m3</span>, Dtable<span class="op">=</span><span class="va">Dt</span>, D<span class="op">=</span><span class="st">"V"</span><span class="op">)</span></span>
-<span><span class="va">pp</span><span class="op">$</span><span class="va">pvals</span></span>
-<span></span>
-<span><span class="co">#############################</span></span>
-<span><span class="co">## predict means for nitrogen:variety</span></span>
-<span><span class="co">#############################</span></span>
-<span><span class="co"># prediction matrix D based on (equivalent to classify in asreml)</span></span>
-<span><span class="va">Dt</span> <span class="op">&lt;-</span> <span class="va">m3</span><span class="op">$</span><span class="va">Dtable</span>; <span class="va">Dt</span></span>
-<span><span class="co"># first fixed effect include and average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">1</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">1</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="co"># second fixed effect include and average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">2</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">2</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="co"># third fixed effect include and average</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">3</span>,<span class="st">"include"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span><span class="op">[</span><span class="fl">3</span>,<span class="st">"average"</span><span class="op">]</span> <span class="op">=</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span></span>
-<span></span>
-<span><span class="va">pp</span><span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span>object<span class="op">=</span><span class="va">m3</span>, Dtable<span class="op">=</span><span class="va">Dt</span>, D<span class="op">=</span><span class="st">"N:V"</span><span class="op">)</span></span>
-<span><span class="va">pp</span><span class="op">$</span><span class="va">pvals</span></span>
+<span><span class="co">## Weight two varieties across both V and V:N.</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">m3</span>, D<span class="op">=</span><span class="st">"N"</span>, levels<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>average<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>V<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>Marvellous<span class="op">=</span><span class="fl">0.25</span>, Victory<span class="op">=</span><span class="fl">0.75</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">$</span><span class="va">pvals</span></span>
 <span></span>
 <span><span class="co">#############################</span></span>
 <span><span class="co">## select levels through the argument, keeping Dtable compact</span></span>
 <span><span class="co">#############################</span></span>
-<span><span class="va">Dt</span> <span class="op">&lt;-</span> <span class="va">m3</span><span class="op">$</span><span class="va">Dtable</span></span>
-<span><span class="va">Dt</span><span class="op">$</span><span class="va">average</span><span class="op">[</span><span class="va">Dt</span><span class="op">$</span><span class="va">term</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"1"</span>, <span class="st">"V"</span>, <span class="st">"V:N"</span><span class="op">)</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="cn">TRUE</span></span>
-<span><span class="va">Dt</span><span class="op">$</span><span class="va">include</span><span class="op">[</span><span class="va">Dt</span><span class="op">$</span><span class="va">term</span> <span class="op"><a href="https://rdrr.io/r/base/match.html" class="external-link">%in%</a></span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"N"</span>, <span class="st">"V:N"</span><span class="op">)</span><span class="op">]</span> <span class="op">&lt;-</span> <span class="cn">TRUE</span></span>
+<span><span class="va">Dt</span> <span class="op">&lt;-</span> <span class="va">nitrogen</span><span class="op">$</span><span class="va">Dtable</span></span>
 <span></span>
 <span><span class="va">p</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">m3</span>, D<span class="op">=</span><span class="st">"N"</span>, Dtable<span class="op">=</span><span class="va">Dt</span>,</span>
 <span>             levels<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>N<span class="op">=</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"0.6"</span>, <span class="st">"0.2"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>

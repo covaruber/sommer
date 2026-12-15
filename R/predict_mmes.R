@@ -1,10 +1,6 @@
 #### =========== ######
 ## PREDICT FUNCTION #
 #### =========== ######
-# include is used for aggregating
-# averaged is used to be included in the prediction
-# ignored is not used included in the prediction
-
 .mmes_engine_contrast <- function(object, D){
   if(!is.null(object$factorScoreInfo)){
     mappings <- object$factorScoreInfo$mappings
@@ -59,11 +55,92 @@
   vapply(strsplit(labels, ":", fixed=TRUE), function(parts){
     if(length(parts) == length(vars)){
       for(k in seq_along(parts)){
-        if(startsWith(parts[k], vars[k])) parts[k] <- substring(parts[k], nchar(vars[k]) + 1L)
+        if(parts[k] != vars[k] && startsWith(parts[k], vars[k])){
+          parts[k] <- substring(parts[k], nchar(vars[k]) + 1L)
+        }
       }
     }
     paste(parts, collapse=":")
   }, character(1))
+}
+
+.mmes_average_weights <- function(average, factors, data, randomCells){
+  if(is.null(average) || identical(average, list())) return(list())
+  if(!is.list(average) || is.null(names(average)) || anyNA(names(average)) ||
+     any(!nzchar(names(average))) || anyDuplicated(names(average))){
+    stop("levels$average must be a named list of factors with unique names.", call.=FALSE)
+  }
+  unknown <- setdiff(names(average), factors)
+  if(length(unknown)){
+    stop("levels$average must name fitted factors outside D: ",
+         paste(unknown, collapse=", "), call.=FALSE)
+  }
+  weights <- average
+  for(v in names(weights)){
+    w <- weights[[v]]
+    # Use the same fitted levels in every term, including levels supplied only by Gu.
+    lev <- union(levels(factor(data[[v]])), unlist(lapply(randomCells, `[[`, v), use.names=FALSE))
+    if(is.null(w)) w <- rep.int(1 / length(lev), length(lev))
+    if(!is.numeric(w) || !is.null(dim(w)) || !length(w) || any(!is.finite(w))){
+      stop("Weights for ", v, " must be a finite numeric vector.", call.=FALSE)
+    }
+    if(is.null(names(w))){
+      if(length(w) != length(lev)){
+        stop("Supply one weight per level of ", v, " or name the weights.", call.=FALSE)
+      }
+      names(w) <- lev
+    }else if(anyDuplicated(names(w)) || !all(names(w) %in% lev)){
+      stop("Unknown levels or duplicate names in weights for ", v, ".", call.=FALSE)
+    }
+    weights[[v]] <- w
+    if(abs(sum(w) - 1) > 1e-8){
+      message("Note: Weights for ", v, " sum to ", format(sum(w)), ", not 1; they are not rescaled.")
+    }
+  }
+  weights
+}
+
+.mmes_prediction_cells <- function(labels, vars, term){
+  if(length(vars) == 1L) return(stats::setNames(data.frame(labels, stringsAsFactors=FALSE), vars))
+  parts <- strsplit(labels, ":", fixed=TRUE)
+  if(any(lengths(parts) != length(vars))){
+    stop("Cannot map the fitted levels of '", term, "' to its variables. Supply D as a matrix.",
+         call.=FALSE)
+  }
+  stats::setNames(as.data.frame(do.call(rbind, parts), stringsAsFactors=FALSE), vars)
+}
+
+.mmes_cell_labels <- function(cells, vars, sep=":"){
+  if(!length(vars)) return(rep.int("", nrow(cells)))
+  do.call(paste, c(unname(as.list(cells[vars])), sep=sep))
+}
+
+.mmes_cell_weights <- function(cells, rows, include, average, weights, selected){
+  matched <- if(include) intersect(names(cells), names(rows)) else character()
+  averaged <- setdiff(names(cells), matched)
+  rowKeys <- .mmes_cell_labels(rows, matched, "\r")
+  groups <- unique(rowKeys)
+  index <- match(.mmes_cell_labels(cells, matched, "\r"), groups)
+  j <- which(selected & !is.na(index))
+  x <- rep(1, length(j))
+  for(v in intersect(averaged, names(weights))){
+    w <- weights[[v]]
+    level <- match(as.character(cells[[v]][j]), names(w))
+    x <- x * ifelse(is.na(level), 0, w[level])
+  }
+  equal <- setdiff(averaged, names(weights))
+  if(average && length(equal)){
+    if(all(selected)){
+      x <- x / prod(vapply(cells[equal], function(v) length(unique(v)), integer(1)))
+    }else{
+      # Count selected cells separately within each matched and explicitly weighted level.
+      strata <- .mmes_cell_labels(cells, setdiff(names(cells), equal), "\r")[j]
+      group <- match(strata, unique(strata))
+      x <- x / tabulate(group)[group]
+    }
+  }
+  margin <- Matrix::sparseMatrix(i=index[j], j=j, x=x, dims=c(length(groups), nrow(cells)))
+  margin[match(rowKeys, groups), , drop=FALSE]
 }
 
 .predict_df <- function(object, df){
@@ -1021,50 +1098,65 @@
     effectsN = xEffectN
   }
   
-  # fill the Dt table for rules
-  if(is.null(Dtable) & is.character(D) ){ # if user didn't provide the Dtable but D is character
-    Dtable <- object$Dtable # we extract it from the model
-    Dtable$levels <- NULL
-    termsInDtable <- apply(data.frame(Dtable$term),1,function(xx){all.names(as.formula(paste0("~",xx)))})
-    termsInDtable <- lapply(termsInDtable, function(x){intersect(x,colnames(object$data))})
-    termsInDtable <- lapply(termsInDtable, function(x){return(unique(c(x, paste(x, collapse=":"))))})
-    # term identified
-    termsInDtableN <- unlist(lapply(termsInDtable,length))
-    d_vars <- strsplit(D, ":", fixed=TRUE)[[1]]
-    pickTerm <- which(vapply(termsInDtable, function(xxx){
-      any(xxx == D) || (length(d_vars) > 1 && any(vapply(xxx, function(cand){
-        setequal(strsplit(cand, ":", fixed=TRUE)[[1]], d_vars)
-      }, logical(1))))
-    }, logical(1)))
-    if(length(pickTerm) == 0){
-      isInDf <- intersect(d_vars, colnames(object$data))
-      if(length(isInDf) == length(d_vars)){ # is in data frame but not in model
-        stop(paste("Predict:",classify,"not in the model but present in the original dataset. You may need to provide the
-                   Dtable argument to know how to predict", classify), call. = FALSE)
-      }else{
-        stop(paste("Predict:",classify,"not in the model and not present in the original dataset. Please correct D."), call. = FALSE)
-      }
-    }
-    # check if the term to predict is fixed or random
-    pickTermIsFixed = ifelse("fixed" %in% Dtable[pickTerm,"type"], TRUE,FALSE)
-    ## 1) when we predict a random effect, fixed effects are purely "average"
-    if(!pickTermIsFixed){Dtable[which(Dtable$type %in% "fixed"),"average"]=TRUE; Dtable[pickTerm,"include"]=TRUE}
-    ## 2) when we predict a fixed effect, random effects are ignored and the fixed effect is purely "include"
-    if(pickTermIsFixed){Dtable[pickTerm,"include"]=TRUE}
-    ## 3) for predicting a random effect, the interactions are ignored and only main effect is "included", then we follow 1)
-    ## 4) for a model with pure interaction trying to predict a main effect of the interaction we "include" and "average" the interaction and follow 1)
-    if(length(pickTerm) == 1){ # only one effect identified
-      if(termsInDtableN[pickTerm] > 1){ # we are in #4 (is a pure interaction model)
-        Dtable[pickTerm,"average"]=TRUE
-      }
-    }else{# more than 1, there's main effect and interactions, situation #3
-      main <- which(termsInDtableN[pickTerm] == min(termsInDtableN[pickTerm])[1])
-      Dtable[pickTerm,"include"]=FALSE;  Dtable[pickTerm,"average"]=FALSE # reset
-      Dtable[pickTerm[main],"include"]=TRUE
-    }
-  }
-  ## if user has provided D as a classify then we create the D matrix
   if(is.character(D)){
+    useDefaults <- is.null(Dtable)
+    if(useDefaults) Dtable <- object$Dtable
+    Dtable$levels <- NULL
+    if(length(D) != 1L || is.na(D) || !nzchar(D)){
+      stop("D must be a single nonempty classify string or a prediction matrix.", call.=FALSE)
+    }
+    classifyVars <- strsplit(D, ":", fixed=TRUE)[[1L]]
+    termVars <- lapply(Dtable$term, function(term){
+      intersect(all.vars(as.formula(paste0("~", term))), c(names(object$data), "mv", "units"))
+    })
+    if(useDefaults && !all(classifyVars %in% unlist(termVars))){
+      stop("Predict: ", classify, " not in the model. Please correct D.", call.=FALSE)
+    }
+    covariates <- names(object$data)[vapply(object$data, is.numeric, logical(1))]
+    termFactors <- lapply(termVars, setdiff, covariates)
+    random <- Dtable$type == "random"
+    reserved <- c("mv", "units")
+    dropped <- vapply(termVars, function(v) any(v %in% reserved), logical(1))
+    average <- NULL
+    if(!"average" %in% Dtable$term || is.list(levels[["average"]])){
+      average <- levels[["average"]]
+      levels[["average"]] <- NULL
+      if("average" %in% intersect(covariates, Dtable$term) && "average" %in% names(average)){
+        levels[["average"]] <- average["average"]
+        average[["average"]] <- NULL
+      }
+    }
+
+    if(useDefaults){
+      # A random slope or interaction is not a random main effect of its factor.
+      randomMain <- unlist(termFactors[random & lengths(termVars) == 1L])
+      averaging <- union(setdiff(unlist(termFactors[!random & !dropped]), randomMain), names(average))
+      averaging <- setdiff(averaging, c(classifyVars, reserved))
+      eligible <- c(classifyVars, averaging)
+      used <- !random | (lengths(termVars) > 0L &
+        vapply(termFactors, function(f) all(f %in% eligible), logical(1)))
+      Dtable$include <- used & vapply(termVars, function(v) !length(v) || any(v %in% classifyVars), logical(1))
+      Dtable$average <- used & vapply(termVars, function(v) any(!v %in% classifyVars), logical(1))
+    }
+    Dtable[dropped, c("include", "average")] <- FALSE
+
+    # Map fitted random coefficients in public order, including cells without observations.
+    randomRows <- which(random)
+    randomCells <- vector("list", nrow(Dtable))
+    for(r in seq_along(randomRows)){
+      i <- randomRows[r]
+      if(!length(termFactors[[i]]) || !(Dtable$include[i] || Dtable$average[i])) next
+      effects <- object$uList[[r]]
+      labels <- rep(rownames(effects), times=ncol(effects))
+      if(length(termVars[[i]]) > 1L && !identical(colnames(effects), "1")){
+        labels <- paste(rep(colnames(effects), each=nrow(effects)), labels, sep=":")
+      }
+      randomCells[[i]] <- .mmes_prediction_cells(labels, termVars[[i]], Dtable$term[i])[termFactors[[i]]]
+    }
+    weights <- .mmes_average_weights(average,
+      setdiff(unlist(termFactors), c(classifyVars, reserved)), object$data, randomCells)
+    weightSums <- vapply(weights, sum, numeric(1))
+
     termLevels <- stats::setNames(vector("list", nrow(Dtable)), Dtable$term)
     if(length(levels)){
       if(!is.list(levels) || is.null(names(levels)) || any(names(levels) == "")){
@@ -1080,313 +1172,165 @@
       }
     }
     hasLevels <- !vapply(termLevels, is.null, logical(1))
-    termVars <- lapply(Dtable$term, function(xx){
-      v <- intersect(all.names(as.formula(paste0("~", xx))), colnames(object$data))
-      unique(c(v, paste(v, collapse=":")))
-    })
-    classifyVars <- strsplit(D, ":", fixed=TRUE)[[1]]
-    # create model matrices to form D
+    # Use the existing classify level order, including unobserved combinations.
     P <- sparse.model.matrix(as.formula(paste0("~",D,"-1")), data=object$data)
-    colnames(P) <- .dt_strip_labels(colnames(P), classifyVars)
-    tP <- t(P)
-    W <- object$W
-    D = tP %*% W
-    colnames(D) <- c(rownames(object$b),rownames(object$u))
-    cd <- colnames(D)
+    cd <- c(rownames(object$b), rownames(object$u))
+    D <- Matrix::sparseMatrix(i=integer(), j=integer(), x=numeric(),
+      dims=c(ncol(P), length(cd)), dimnames=list(.dt_strip_labels(colnames(P), classifyVars), cd))
     # levels of included classify terms select (and may add) the prediction rows
     classifyRows <- which(Dtable$include & hasLevels & vapply(seq_len(nrow(Dtable)), function(i){
-      if(Dtable$type[i] == "fixed") setequal(strsplit(Dtable$term[i], ":", fixed=TRUE)[[1]], classifyVars)
-      else classify %in% termVars[[i]]
+      if(any(termVars[[i]] %in% covariates)) return(FALSE)
+      setequal(termVars[[i]], classifyVars) ||
+        (random[i] && classify %in% termVars[[i]] &&
+         all(termLevels[[i]] %in% randomCells[[i]][[classify]]))
     }, logical(1)))
     if(length(classifyRows)){
       rowLevels <- unique(as.character(unlist(termLevels[classifyRows])))
       newRows <- setdiff(rowLevels, rownames(D))
-      # Collect all available levels for classify across data, coefficients, and random effect dimensions
-      availableLevels <- c(cd, rownames(D))
-      if(length(classifyVars) > 1){
-        for(k in seq_along(object$uList)){
-          uMat <- object$uList[[k]]
-          if(!is.null(colnames(uMat)) && !is.null(rownames(uMat))){
-            availableLevels <- c(availableLevels,
-              as.vector(outer(colnames(uMat), rownames(uMat), paste, sep=":")),
-              as.vector(outer(rownames(uMat), colnames(uMat), paste, sep=":")))
-          }
-        }
-      }
-      unknown <- setdiff(newRows, availableLevels)
-      if(length(unknown)){
-        stop("Levels not present in the data nor among the fitted coefficients of '", classify,
-             "': ", paste(unknown, collapse=", "), call.=FALSE)
-      }
       if(length(newRows)){
+        fitted <- randomCells[intersect(classifyRows, randomRows)]
+        unknown <- setdiff(newRows, unlist(lapply(fitted, .mmes_cell_labels, classifyVars)))
+        if(length(unknown)){
+          stop("Levels not present in the data nor among the fitted coefficients of '", classify,
+               "': ", paste(unknown, collapse=", "), call.=FALSE)
+        }
         D <- rbind(D, Matrix::Matrix(0, nrow=length(newRows), ncol=ncol(D), sparse=TRUE,
                                      dimnames=list(newRows, cd)))
       }
       D <- D[rowLevels, , drop=FALSE]
     }
-    rd <- rownames(D)
-    coocIndex <- match(rd, rownames(tP))
-    noData <- is.na(coocIndex)
-    cooc <- tP[ifelse(noData, 1L, coocIndex), , drop=FALSE]
-    interceptColumn <- unique(c(grep("Intercept",rownames(object$b) ))) # ,which(rownames(object$b)=="1")
-    for(jRow in 1:nrow(D)){ # for each effect add 1's where missing
-      myMatch <- which(cd == rd[jRow])
-      if(length(myMatch) > 0){D[jRow,myMatch]=1}
-    }
+    rows <- .mmes_prediction_cells(rownames(D), classifyVars, classify)
+    fixedTerms <- NULL
     # apply rules in Dtable
-    for(iRow in 1:nrow(Dtable)){
+    for(iRow in seq_len(nrow(Dtable))){
       w <- effectsN[[iRow]]
       if(!length(w)) next
       term <- Dtable[iRow,"term"]
-      isFixed <- Dtable[iRow,"type"] == "fixed" && term != "1"
-      vars <- strsplit(term, ":", fixed=TRUE)[[1]]
+      isFixed <- !random[iRow]
+      include <- Dtable$include[iRow]
+      averageTerm <- Dtable$average[iRow]
+      vars <- termVars[[iRow]]
+      facVars <- termFactors[[iRow]]
+      numVars <- setdiff(vars, facVars)
       lv <- termLevels[[iRow]]
 
-      if(isFixed){
-        numVars <- vars[vapply(vars, function(x) is.numeric(object$data[[x]]), logical(1))]
-        facVars <- vars[vapply(vars, function(x) !is.numeric(object$data[[x]]), logical(1))]
-        hasCovariate <- length(numVars) > 0
-
-        if(!hasCovariate){
-          full <- sparse.model.matrix(reformulate(term, intercept=FALSE), data=object$data)
-          fullLabels <- .dt_strip_labels(colnames(full), vars)
-          colLabels <- .dt_strip_labels(cd[w], vars)
-          if(!is.null(lv)){
-            unknown <- setdiff(as.character(lv), fullLabels)
-            if(length(unknown)){
-              stop("Unknown levels for term '", term, "': ", paste(unknown, collapse=", "), call.=FALSE)
-            }
-            if(!Dtable[iRow,"include"] && !Dtable[iRow,"average"]){
-              warning("levels given for term '", term, "' are ignored because it is neither included nor averaged.",
-                      call.=FALSE)
-            }
-          }
-          selected <- if(is.null(lv)) rep(TRUE, length(w)) else colLabels %in% as.character(lv)
-          fullSelected <- if(is.null(lv)) rep(TRUE, ncol(full)) else fullLabels %in% as.character(lv)
-          if(Dtable[iRow,"include"]){
-            subD <- D[,w,drop=FALSE]
-            subD[which(subD > 0, arr.ind = TRUE)] = 1
-            if(any(!selected)) subD[, which(!selected)] <- 0
-            if(Dtable[iRow,"average"]){
-              present <- as.matrix(cooc %*% full[, fullSelected, drop=FALSE]) > 0
-              averageN <- rowSums(present)
-              averageN[noData] <- sum(fullSelected)
-              subD <- Matrix::Diagonal(x=1/pmax(averageN, 1)) %*% subD
-            }
-            D[,w] <- subD
-          }else{
-            if(Dtable[iRow,"average"]){
-              averageN <- sum(fullSelected)
-              D[,w] <- matrix(rep(ifelse(selected, 1/averageN, 0), each=nrow(D)), nrow=nrow(D))
-            }else{
-              D[,w] <- D[,w] * 0
-            }
-          }
-        }else{
-          # Fixed term with covariate(s)
-          if(is.null(lv)){
-            refValues <- stats::setNames(lapply(numVars, function(v) mean(object$data[[v]], na.rm=TRUE)), numVars)
-            termLevels[[iRow]] <- refValues
-            lv <- refValues
-          }else if(is.numeric(lv)){
-            if(any(!is.finite(lv))){
-              stop("levels for covariate term '", term, "' must be finite numeric values at which to predict.", call.=FALSE)
-            }
-            if(length(lv) == 1){
-              refValues <- stats::setNames(as.list(rep(lv, length(numVars))), numVars)
-              termLevels[[iRow]] <- refValues
-              lv <- refValues
-            }else if(length(lv) == length(w) && length(facVars) == 0){
-              termLevels[[iRow]] <- lv
-            }else{
-              refValues <- stats::setNames(as.list(rep(lv[1], length(numVars))), numVars)
-              termLevels[[iRow]] <- refValues
-              lv <- refValues
-            }
-          }else if(is.list(lv)){
-            unknownVars <- setdiff(names(lv), vars)
-            if(length(unknownVars) > 0){
-              stop("Unknown variables in levels for term '", term, "': ", paste(unknownVars, collapse=", "), call.=FALSE)
-            }
-            for(nv in intersect(names(lv), numVars)){
-              val <- lv[[nv]]
-              if(!is.numeric(val) || any(!is.finite(val))){
-                stop("levels for covariate term '", term, "' must be finite numeric values at which to predict.", call.=FALSE)
-              }
-            }
-            for(nv in numVars){
-              if(is.null(lv[[nv]])){
-                lv[[nv]] <- mean(object$data[[nv]], na.rm=TRUE)
-              }
-            }
-            termLevels[[iRow]] <- lv
-          }else{
-            stop("levels for covariate term '", term, "' must be numeric values or a named list at which to predict.", call.=FALSE)
-          }
-
-          if(!Dtable[iRow,"include"] && !Dtable[iRow,"average"]){
-            if(!is.null(termLevels[[iRow]])){
-              warning("levels given for term '", term, "' are ignored because it is neither included nor averaged.", call.=FALSE)
-            }
-            D[,w] <- 0
-            next
-          }
-
-          if(length(facVars) == 0){
-            if(is.numeric(lv) && length(lv) == length(w)){
-              D[,w] <- matrix(rep(lv, each=nrow(D)), nrow=nrow(D))
-            }else{
-              prod_val <- prod(vapply(numVars, function(v) as.numeric(lv[[v]]), numeric(1)))
-              D[,w] <- prod_val
-            }
-          }else{
-            contrastsArg <- if(!is.null(object$inputArgs$contrasts)) object$inputArgs$contrasts else if(!is.null(object$args$contrasts)) object$args$contrasts else NULL
-            fixedFormula <- if(!is.null(object$args$fixed)) object$args$fixed else if(!is.null(object$inputArgs$fixed)) object$inputArgs$fixed else NULL
-
-            allFacVars <- facVars
-            levsList <- lapply(allFacVars, function(fv){
-              l <- levels(object$data[[fv]])
-              if(is.null(l)) unique(as.character(object$data[[fv]])) else l
-            })
-            names(levsList) <- allFacVars
-            gridDf <- expand.grid(levsList, stringsAsFactors=TRUE)
-            for(nv in numVars){
-              gridDf[[nv]] <- as.numeric(lv[[nv]])
-            }
-            otherFixedVars <- setdiff(all.vars(stats::delete.response(terms(fixedFormula))), c(names(gridDf), names(object$data)[1]))
-            for(ov in otherFixedVars){
-              if(ov %in% colnames(object$data)){
-                if(is.numeric(object$data[[ov]])){
-                  gridDf[[ov]] <- mean(object$data[[ov]], na.rm=TRUE)
-                }else{
-                  l <- levels(object$data[[ov]])
-                  gridDf[[ov]] <- factor(if(is.null(l)) object$data[[ov]][1] else l[1], levels=if(is.null(l)) unique(object$data[[ov]]) else l)
-                }
-              }
-            }
-            mmGrid <- model.matrix(stats::delete.response(terms(fixedFormula)), gridDf, contrasts.arg=contrastsArg)
-
-            specifiedFac <- intersect(names(lv), allFacVars)
-            if(length(specifiedFac) > 0){
-              rowMatches <- rep(TRUE, nrow(gridDf))
-              for(sf in specifiedFac){
-                rowMatches <- rowMatches & (gridDf[[sf]] == as.character(lv[[sf]]))
-              }
-              selRow <- which(rowMatches)[1]
-              if(!is.na(selRow)){
-                colVals <- mmGrid[selRow, w]
-                D[,w] <- matrix(rep(colVals, each=nrow(D)), nrow=nrow(D))
-              }
-            }else{
-              if(Dtable[iRow, "include"]){
-                gridRowNames <- if(length(allFacVars) == 1) as.character(gridDf[[allFacVars[1]]]) else apply(gridDf[, allFacVars, drop=FALSE], 1, paste, collapse=":")
-                for(jRow in seq_len(nrow(D))){
-                  matchIdx <- match(rd[jRow], gridRowNames)
-                  if(is.na(matchIdx) && length(allFacVars) == 1){
-                    rdParts <- strsplit(rd[jRow], ":", fixed=TRUE)[[1]]
-                    matchIdx <- match(rdParts[1], gridRowNames)
-                    if(is.na(matchIdx) && length(rdParts) >= 2) matchIdx <- match(rdParts[2], gridRowNames)
-                  }
-                  if(!is.na(matchIdx)){
-                    D[jRow, w] <- mmGrid[matchIdx, w]
-                  }
-                }
-              }else if(Dtable[iRow, "average"]){
-                expCols <- colMeans(mmGrid[, w, drop=FALSE])
-                D[,w] <- matrix(rep(expCols, each=nrow(D)), nrow=nrow(D))
-              }else{
-                D[,w] <- 0
-              }
-            }
-          }
-        }
-      }else if(Dtable[iRow, "type"] == "random"){
-        # Random effect term
-        r <- match(iRow, which(Dtable$type == "random"))
-        effects <- object$uList[[r]]
-        ranges <- object$partitions[[r]]
-        if(ncol(effects) > 1){
-          available <- c(cd[w],
-            as.vector(outer(colnames(effects), rownames(effects), paste, sep=":")),
-            as.vector(outer(rownames(effects), colnames(effects), paste, sep=":")),
-            colnames(effects), rownames(effects))
-        }else{
-          available <- c(cd[w], rownames(effects))
-        }
-        if(!is.null(lv)){
-          unknown <- setdiff(as.character(lv), available)
-          if(length(unknown)){
-            stop("Unknown levels for term '", term, "': ", paste(unknown, collapse=", "), call.=FALSE)
-          }
-          if(!Dtable[iRow,"include"] && !Dtable[iRow,"average"]){
-            warning("levels given for term '", term, "' are ignored because it is neither included nor averaged.", call.=FALSE)
-          }
-        }
-        if(!Dtable[iRow,"include"] && !Dtable[iRow,"average"]){
-          D[,w] <- 0
-          next
-        }
-        if(Dtable[iRow,"include"]){
-          if(ncol(effects) > 1){
-            # Structured random term
-            for(jRow in seq_len(nrow(D))){
-              D[jRow, w] <- 0
-              rd_parts <- strsplit(rd[jRow], ":", fixed=TRUE)[[1]]
-              if(length(rd_parts) >= 2){
-                col_env <- match(rd_parts[1], colnames(effects))
-                row_name <- match(rd_parts[2], rownames(effects))
-                if(is.na(col_env) || is.na(row_name)){
-                  col_env <- match(rd_parts[2], colnames(effects))
-                  row_name <- match(rd_parts[1], rownames(effects))
-                }
-                if(!is.na(col_env) && !is.na(row_name)){
-                  target_col <- ranges[col_env, 1L] + row_name - 1L
-                  D[jRow, target_col] <- 1
-                }
-              }else if(length(rd_parts) == 1){
-                row_name <- match(rd[jRow], rownames(effects))
-                col_env <- match(rd[jRow], colnames(effects))
-                if(!is.na(row_name)){
-                  target_cols <- ranges[, 1L] + row_name - 1L
-                  D[jRow, target_cols] <- 1 / length(target_cols)
-                }else if(!is.na(col_env)){
-                  target_cols <- seq.int(ranges[col_env, 1L], ranges[col_env, 2L])
-                  D[jRow, target_cols] <- 1 / length(target_cols)
-                }
-              }
-            }
-          }else{
-            # Unstructured random term
-            for(jRow in seq_len(nrow(D))){
-              idx <- match(rd[jRow], rownames(effects))
-              if(is.na(idx)){
-                rd_parts <- strsplit(rd[jRow], ":", fixed=TRUE)[[1]]
-                if(length(rd_parts) >= 2){
-                  idx <- match(rd_parts[1], rownames(effects))
-                  if(is.na(idx)) idx <- match(rd_parts[2], rownames(effects))
-                }
-              }
-              if(!is.na(idx)){
-                D[jRow, w] <- 0
-                D[jRow, w[idx]] <- 1
-              }
-            }
-            if(Dtable[iRow,"average"]){
-              D[,w] <- 1 / length(w)
-            }
-          }
-        }else{
-          # !include, but average
-          if(Dtable[iRow,"average"]){
-            D[,w] <- 1 / length(w)
-          }else{
-            D[,w] <- 0
-          }
-        }
+      # A weighted sum scales even terms that do not contain the weighted factor.
+      scale <- prod(weightSums[!names(weightSums) %in% facVars])
+      if(term == "1"){
+        D[, w] <- scale
+        next
       }
+      if(length(numVars) && !dropped[iRow] && (isFixed || include || averageTerm)){
+        if(is.null(lv)) lv <- list()
+        if(is.numeric(lv) && !length(facVars) && length(lv) == length(w) && length(w) > 1L){
+          if(any(!is.finite(lv))) stop("levels for covariate term '", term, "' must be finite.", call.=FALSE)
+          if(include || averageTerm) D[,w] <- matrix(rep(scale * lv, each=nrow(D)), nrow=nrow(D))
+          next
+        }else if(is.numeric(lv) && length(lv) == 1L){
+          lv <- stats::setNames(as.list(rep(lv, length(numVars))), numVars)
+        }
+        if(!is.list(lv) || (length(lv) && is.null(names(lv)))){
+          stop("levels for covariate term '", term, "' must be a finite numeric value or a named list.", call.=FALSE)
+        }
+        unknownVars <- setdiff(names(lv), vars)
+        if(length(unknownVars)){
+          stop("Unknown variables in levels for term '", term, "': ", paste(unknownVars, collapse=", "), call.=FALSE)
+        }
+        for(nv in numVars){
+          if(is.null(lv[[nv]])) lv[[nv]] <- mean(object$data[[nv]], na.rm=TRUE)
+          if(!is.numeric(lv[[nv]]) || length(lv[[nv]]) != 1L || !is.finite(lv[[nv]])){
+            stop("levels for covariate term '", term, "' must be finite numeric values at which to predict.", call.=FALSE)
+          }
+        }
+        termLevels[[iRow]] <- lv
+      }
+      if(!include && !averageTerm){
+        if(!is.null(lv)){
+          warning("levels given for term '", term, "' are ignored because it is neither included nor averaged.",
+                  call.=FALSE)
+        }
+        next
+      }
+      if(!length(vars)){
+        stop("Cannot identify the fitted variables of '", term, "'. Supply D as a matrix.", call.=FALSE)
+      }
+      if(!length(facVars) && (!isFixed || term == paste(numVars, collapse=":"))){
+        D[, w] <- scale * prod(unlist(lv[numVars]))
+        next
+      }
+
+      if(isFixed){
+        if(!length(numVars)){
+          # One fitted design row per cell preserves contrasts without weighting by replication.
+          first <- !duplicated(object$data[facVars])
+          cells <- object$data[first, facVars, drop=FALSE]
+          design <- object$W[first, w, drop=FALSE]
+        }else{
+          if(is.null(fixedTerms)){
+            contrastsArg <- if(!is.null(object$inputArgs$contrasts)) object$inputArgs$contrasts else object$args$contrasts
+            fixedFormula <- if(!is.null(object$args$fixed)) object$args$fixed else object$inputArgs$fixed
+            fixedTerms <- stats::delete.response(terms(fixedFormula))
+            if(any(grepl("(", attr(fixedTerms, "term.labels"), fixed=TRUE))){
+              fixedTerms <- terms(stats::model.frame(fixedTerms, object$dataOriginal, na.action=stats::na.pass))
+            }
+          }
+          levsList <- lapply(object$data[facVars], function(x) sort(unique(factor(x))))
+          gridDf <- if(length(facVars)) expand.grid(levsList, KEEP.OUT.ATTRS=FALSE) else data.frame(row.names=1L)
+          cells <- gridDf
+          for(nv in numVars) gridDf[[nv]] <- lv[[nv]]
+          for(ov in setdiff(all.vars(fixedTerms), names(gridDf))){
+            x <- object$data[[ov]]
+            if(is.numeric(x)){
+              gridDf[[ov]] <- mean(x, na.rm=TRUE)
+            }else{
+              lev <- levels(factor(x))
+              gridDf[[ov]] <- factor(lev[1L], levels=lev, ordered=is.ordered(x))
+            }
+          }
+          mmGrid <- sparse.model.matrix(fixedTerms, data=gridDf, contrasts.arg=contrastsArg)
+          design <- mmGrid[, w, drop=FALSE]
+        }
+      }else{
+        effects <- object$uList[[match(iRow, randomRows)]]
+        cells <- randomCells[[iRow]]
+        if(ncol(effects) > 1L){
+          # Structured include-only rules already average the unclassified axis.
+          averageTerm <- TRUE
+          if(length(vars) == 1L) scale <- scale / ncol(effects)
+        }
+        if(length(numVars)) scale <- scale * prod(unlist(lv[numVars]))
+      }
+
+      selected <- rep(TRUE, nrow(cells))
+      if(length(numVars)){
+        for(fv in intersect(names(lv), facVars)){
+          if(!all(lv[[fv]] %in% cells[[fv]])) stop("Unknown levels for term '", term, "'.", call.=FALSE)
+          selected <- selected & cells[[fv]] %in% lv[[fv]]
+        }
+      }else if(!is.null(lv)){
+        if(iRow %in% classifyRows || isFixed){
+          labels <- list(.mmes_cell_labels(cells, if(iRow %in% classifyRows) classifyVars else facVars))
+        }else{
+          main <- rep(rownames(effects), times=ncol(effects))
+          labels <- list(main)
+          if(ncol(effects) > 1L){
+            coordinate <- rep(colnames(effects), each=nrow(effects))
+            labels <- c(labels, list(coordinate, paste(coordinate, main, sep=":"),
+                                     paste(main, coordinate, sep=":")))
+          }
+        }
+        unknown <- setdiff(as.character(lv), unlist(labels, use.names=FALSE))
+        if(length(unknown)){
+          stop("Unknown levels for term '", term, "': ", paste(unknown, collapse=", "), call.=FALSE)
+        }
+        selected <- Reduce(`|`, lapply(labels, function(label) label %in% as.character(lv)))
+      }
+      margin <- .mmes_cell_weights(cells, rows, include, averageTerm, weights, selected)
+      if(isFixed) margin <- margin %*% design
+      D[, w] <- scale * margin
     }
-    if(length(interceptColumn) > 0){D[,interceptColumn] = 1}
     resolvedLevels <- Filter(Negate(is.null), termLevels)
+    if(length(average)) resolvedLevels$average <- c(resolvedLevels[["average"]], average)
   }else{ }# user has provided D as a matrix to do direct multiplication
   ## calculate predictions and standard errors
   if(identical(object$engine, "direct")){

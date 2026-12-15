@@ -11,22 +11,17 @@
 }
 \arguments{
  \item{object}{a mixed model of class \code{"mmes"}}
- \item{Dtable}{a table specifying the terms to be included or averaged.
- 
-  An "include" term uses the cells matching each prediction row. For
-  categorical random effects these are mapped within the fitted term, including
-  fitted cells without records. Numeric fixed terms retain their evaluated
-  covariate values rather than being replaced by indicators.
-  
-  An "include and average" term means that the included cells of that effect are averaged: each prediction row is divided by the number of cells of the term present with it (for fixed terms this count includes the reference cells absorbed in the intercept).
-  
-  An "average" term alone averages over the selected factor levels. For
-  categorical terms the weights are 1/#levels; numeric fixed terms are
-  evaluated at their covariate settings before averaging.
-  
-  If a term is not considered "include" or "average" is then totally ignored in the BLUP and SE calculation. 
-  
-  The default rule to invoke when the user doesn't provide the Dtable is to include and average all terms that match the argument D.
+ \item{Dtable}{an optional table of term-level rules. With \code{Dtable=NULL},
+  the rules in Details are applied. To override them, edit the \code{Dtable}
+  returned by a prediction and pass it back with the same \code{D}.
+
+  \code{include=TRUE} matches the term to each prediction row using the
+  variables it shares with \code{D}. With \code{average=TRUE} as well,
+  the remaining variables are averaged. For example, with \code{D="entry"},
+  an included and averaged \code{site:entry} term contributes the mean
+  across sites for that entry, not the mean across all entries.
+  \code{average=TRUE} alone averages the entire term. Both flags
+  \code{FALSE} omit the term. The fitted intercept is included automatically.
 
   Dtable contains only term-level rules, not level selections or numeric
   settings. Supply these through the \code{levels} argument; resolved
@@ -48,8 +43,11 @@
    These observed-path weights do not construct a Cartesian grid.
  
  }
- \item{D}{a character string specifying the variable used to extract levels for the rows of the D matrix and its construction. Alternatively, the D matrix (of class dgCMatrix) specifying the matrix to be used for the predictions directly.}
- \item{levels}{an optional named list whose names are values of \code{Dtable$term}.
+ \item{D}{a character string naming the variables that define the prediction
+  rows, for example \code{"entry"} or \code{"site:entry"}. Alternatively,
+  supply a prediction matrix directly, with one column per fitted coefficient.}
+ \item{levels}{an optional named list of settings for terms in \code{Dtable$term}
+  and, optionally, a list named \code{average} for factor-wide averaging.
   Selections and resolved numeric settings are returned separately as
   \code{levels}, and can be reused alongside the returned \code{Dtable}. NULL
   entries mean unrestricted factor levels or default numeric settings. Levels
@@ -66,7 +64,16 @@
   may include levels without records (e.g. levels only present in \code{Gu}).
   For other included or averaged terms, only the listed levels enter the
   inclusion or the average. Restrictions are term-specific: selecting levels
-  of \code{V} does not automatically restrict \code{V:N}.}
+  of \code{V} does not automatically restrict \code{V:N}.
+
+  For the default grid, \code{levels=list(average=list(rep=NULL))} adds
+  \code{rep} to the averaging set with equal weights. To weight a factor
+  across all terms, use, for example,
+  \code{levels=list(average=list(site=c(A=1, B=3)))}. Give one finite
+  weight per level in factor order, followed by any additional fitted levels
+  from \code{Gu}, or name the weights by level. Levels omitted from a named
+  vector receive weight zero. Only factors outside \code{D} can be specified
+  here.}
  \item{sed}{if \code{TRUE}, return the matrix of standard errors of differences
   \code{sed} and its summary \code{avsed} (mean, minimum and maximum).}
  \item{pairwise}{\code{TRUE} for all pairwise differences between predictions,
@@ -141,7 +148,34 @@
   prediction intervals. Older direct fits lacking retained covariance inputs
   must be refitted.
 
-  This function allows to produce predictions specifying those variables that define the margins of the hypertable to be predicted (argument D). Predictions are obtained for each combination of values of the specified variables that is present in the data set used to fit the model. See vignettes for more details. 
+  \strong{Default prediction rules.} With character \code{D},
+  \code{Dtable=NULL} and \code{observed=FALSE}, the variables in \code{D}
+  define the prediction grid. The first variable varies fastest.
+  \enumerate{
+    \item The averaging set contains factors in fixed or sparse terms
+    outside \code{D}, except those with a random main effect. For example,
+    \code{random=~rep} or \code{random=~vsm(ism(rep))} removes \code{rep}
+    from automatic averaging, but \code{random=~site:rep} does not.
+    Factors named in \code{levels$average} are added to the set.
+    \item Other factors outside \code{D} are ignored, including \code{units}.
+    Missing-value terms (\code{mv}) are always dropped.
+    \item Fixed and sparse terms are always used. They are averaged over
+    every factor outside \code{D}, even those in the ignored set.
+    Reference levels absorbed in the intercept count in these averages.
+    \item A random term contributes only if every factor in it is in
+    \code{D} or the averaging set. For example, with fixed \code{site},
+    random \code{entry + site:entry} and \code{D="entry"}, both random
+    terms contribute. With \code{D="site"}, neither contributes.
+    \item Covariates do not exclude a term. Unless overridden, covariates
+    outside \code{D} are evaluated at their means in the retained fitting
+    data. This applies to fixed and random terms, including a random
+    slope such as \code{vsm(ism(x), ism(entry))}.
+    \item Factor levels receive equal weights by default. Supplied weights
+    are not rescaled. A term without the weighted factor, including the
+    intercept, is multiplied by the sum of its weights. Weights of
+    \code{c(1, 3)} therefore give four times the predictions obtained with
+    \code{c(0.25, 0.75)}. A note reports any sum different from one.
+  }
 
   For a rank-reduced fit, \code{predict(fit, D="locale:cultivar",
   observed=TRUE)} constructs sparse averages directly from retained observed
@@ -163,14 +197,13 @@
   For categorical structured random terms, the fitted covariance-coordinate
   and main-effect levels define the genetic prediction weights, even when a
   cell has no observations. The \code{levels} argument can additionally request
-  fitted levels present only in \code{Gu}. Unsupported random designs that
-  cannot be mapped for all prediction rows produce a warning; an explicit
-  \code{D} matrix can be used for these designs.
+  fitted levels present only in \code{Gu}. Use an explicit \code{D} matrix
+  for designs whose fitted levels cannot be mapped to the prediction rows.
 
   Numeric fixed terms, including factor-by-covariate interactions, are
   evaluated using the fitted fixed formula and contrasts. Unless overridden,
   each numeric variable is set to its mean in the retained fitting data.
-  Factor levels are equally weighted when averaged. Thus an averaged
+  With equal weights, an averaged
   \code{Env:cov} term with one slope per environment uses
   \code{mean(cov)/nlevels(Env)} for each slope, not \code{1/nlevels(Env)}.
   
@@ -343,7 +376,7 @@
   \item{D}{the model matrix for predictions as defined in Welham et al.(2004).}
   
   \item{Dtable}{the compact table specifying the terms to include and terms to be averaged.}
-  \item{levels}{the named list of level selections and resolved numeric settings
+  \item{levels}{the named list of level selections, averaging weights and resolved numeric settings
   used to construct D. Numeric defaults on the regular prediction path are
   retained-data means. With \code{observed=TRUE}, fixed numeric contributions
   remain empirical within-group averages; numeric overrides require explicit
@@ -376,64 +409,20 @@ m3 <- mmes(fixed=Y ~ V + N + V:N ,
 
 m3 <- postPEV(m3, mode = 2)
  
-#############################
-## predict means for nitrogen
-#############################
-Dt <- m3$Dtable; Dt
-# first fixed effect just average
-Dt[1,"average"] = TRUE
-# second fixed effect include
-Dt[2,"include"] = TRUE
-# third fixed effect include and average
-Dt[3,"include"] = TRUE
-Dt[3,"average"] = TRUE
-Dt
+## Nitrogen means average V and the V part of V:N.
+nitrogen <- predict(m3, D="N")
+nitrogen$Dtable
+nitrogen$pvals
+predict(m3, D="V")$pvals
+predict(m3, D="N:V")$pvals
 
-pp=predict(object=m3, Dtable=Dt, D="N")
-pp$pvals
-
-#############################
-## predict means for variety
-#############################
-
-Dt <- m3$Dtable; Dt
-# first fixed effect include
-Dt[1,"include"] = TRUE
-# second fixed effect just average
-Dt[2,"average"] = TRUE
-# third fixed effect include and average
-Dt[3,"include"] = TRUE
-Dt[3,"average"] = TRUE
-Dt
-
-pp=predict(object=m3, Dtable=Dt, D="V")
-pp$pvals
-
-#############################
-## predict means for nitrogen:variety
-#############################
-# prediction matrix D based on (equivalent to classify in asreml)
-Dt <- m3$Dtable; Dt
-# first fixed effect include and average
-Dt[1,"include"] = TRUE
-Dt[1,"average"] = TRUE
-# second fixed effect include and average
-Dt[2,"include"] = TRUE
-Dt[2,"average"] = TRUE
-# third fixed effect include and average
-Dt[3,"include"] = TRUE
-Dt[3,"average"] = TRUE
-Dt
-
-pp=predict(object=m3, Dtable=Dt, D="N:V")
-pp$pvals
+## Weight two varieties across both V and V:N.
+predict(m3, D="N", levels=list(average=list(V=c(Marvellous=0.25, Victory=0.75))))$pvals
 
 #############################
 ## select levels through the argument, keeping Dtable compact
 #############################
-Dt <- m3$Dtable
-Dt$average[Dt$term \%in\% c("1", "V", "V:N")] <- TRUE
-Dt$include[Dt$term \%in\% c("N", "V:N")] <- TRUE
+Dt <- nitrogen$Dtable
 
 p <- predict(m3, D="N", Dtable=Dt,
              levels=list(N=c("0.6", "0.2")))

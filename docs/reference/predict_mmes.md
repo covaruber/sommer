@@ -18,23 +18,16 @@ predict(object, Dtable=NULL, D, levels=NULL, sed=FALSE,
 
 - Dtable:
 
-  a table specifying the terms to be included or averaged.
+  An optional table of term-level rules. With `Dtable=NULL`, the rules in
+  Details are applied. To override them, edit the `Dtable` returned by a
+  prediction and pass it back with the same `D`.
 
-  An "include" term uses cells matching each prediction row. Categorical
-  random effects are mapped within each fitted term, including fitted
-  cells without records. Numeric fixed terms retain their evaluated values.
-
-  An "include and average" term averages the included cells. For fixed
-  categorical terms the count includes reference cells absorbed in the intercept.
-
-  An "average" term alone averages over selected factor levels. Numeric
-  fixed terms are evaluated at their covariate settings before averaging.
-
-  If a term is not considered "include" or "average" is then totally
-  ignored in the BLUP and SE calculation.
-
-  The default rule to invoke when the user doesn't provide the Dtable is
-  to include and average all terms that match the argument D.
+  `include=TRUE` matches the term to each prediction row using the variables
+  it shares with `D`. With `average=TRUE` as well, the remaining variables
+  are averaged. For example, with `D="entry"`, an included and averaged
+  `site:entry` term contributes the mean across sites for that entry.
+  `average=TRUE` alone averages the entire term. Both flags `FALSE` omit
+  the term. The fitted intercept is included automatically.
 
   Level selections and numeric settings belong in the `levels` argument,
   not in `Dtable`. `NULL` means all factor levels and
@@ -44,14 +37,14 @@ predict(object, Dtable=NULL, D, levels=NULL, sed=FALSE,
 
 - D:
 
-  a character string specifying the variable used to extract levels for
-  the rows of the D matrix and its construction. Alternatively, the D
-  matrix (of class dgCMatrix) specifying the matrix to be used for the
-  predictions directly.
+  A character string naming the variables that define the prediction
+  rows, for example `"entry"` or `"site:entry"`. Alternatively, supply a
+  prediction matrix directly, with one column per fitted coefficient.
 
 - levels:
 
-  An optional named list whose names match `Dtable$term`. Fixed-factor
+  An optional named list of settings for terms in `Dtable$term` and,
+  optionally, a list named `average` for factor-wide averaging. Fixed-factor
   interactions use data cell labels, such as `"Victory:0.2"`. Structured
   random terms use fitted cell labels, such as `"CA.2011:genotype1"`.
   For an included categorical classify term, levels select prediction rows
@@ -65,6 +58,13 @@ predict(object, Dtable=NULL, D, levels=NULL, sed=FALSE,
   Numeric settings must be finite scalar values. Use the exact term names
   in the fitted Dtable. Restrictions are term-specific: restricting `V`
   does not automatically restrict `V:N`.
+
+  For the default grid, `levels=list(average=list(rep=NULL))` adds `rep`
+  to the averaging set with equal weights. To weight a factor across all
+  terms, use `levels=list(average=list(site=c(A=1, B=3)))`. Give one finite
+  weight per level in factor order, followed by any additional fitted levels
+  from `Gu`, or name the weights by level. Levels omitted from a named
+  vector receive weight zero. Only factors outside `D` can be specified here.
 
 - sed:
 
@@ -105,21 +105,42 @@ predict(object, Dtable=NULL, D, levels=NULL, sed=FALSE,
 
 ## Details
 
-This function allows to produce predictions specifying those variables
-that define the margins of the hypertable to be predicted (argument D).
-Predictions are obtained for each combination of values of the specified
-variables that is present in the data set used to fit the model. See
-vignettes for more details.
+**Default prediction rules.** With character `D`, `Dtable=NULL` and
+`observed=FALSE`, the variables in `D` define the prediction grid. The
+first variable varies fastest.
+
+1. The averaging set contains factors in fixed or sparse terms outside `D`,
+   except those with a random main effect. For example, `random=~rep` or
+   `random=~vsm(ism(rep))` removes `rep` from automatic averaging, but
+   `random=~site:rep` does not. Factors named in `levels$average` are added
+   to the set.
+2. Other factors outside `D` are ignored, including `units`. Missing-value
+   terms (`mv`) are always dropped.
+3. Fixed and sparse terms are always used. They are averaged over every
+   factor outside `D`, even those in the ignored set. Reference levels
+   absorbed in the intercept count in these averages.
+4. A random term contributes only if every factor in it is in `D` or the
+   averaging set. With fixed `site`, random `entry + site:entry` and
+   `D="entry"`, both random terms contribute. With `D="site"`, neither does.
+5. Covariates do not exclude a term. Unless overridden, covariates outside
+   `D` are evaluated at their means in the retained fitting data. This
+   applies to fixed and random terms, including random slopes such as
+   `vsm(ism(x), ism(entry))`.
+6. Factor levels receive equal weights by default. Supplied weights are
+   not rescaled. A term without the weighted factor, including the intercept,
+   is multiplied by the sum of its weights. Weights of `c(1, 3)` give four
+   times the predictions obtained with `c(0.25, 0.75)`. A note reports any
+   sum different from one.
 
 Categorical structured random terms use their fitted covariance-coordinate
 and main-effect levels to construct genetic weights, even for cells without
-observations. Unsupported random designs that cannot be mapped for all rows
-produce a warning; use an explicit `D` matrix for these designs.
+observations. Use an explicit `D` matrix for designs whose fitted levels
+cannot be mapped to the prediction rows.
 
 Numeric fixed terms, including factor-by-covariate interactions, use the
 fitted formula and contrasts. Numeric variables default to their means in
-the retained fitting data, unless overridden. Factor levels are equally
-weighted when averaged: an averaged `Env:cov` term with one slope per
+the retained fitting data, unless overridden. With equal weights,
+an averaged `Env:cov` term with one slope per
 environment uses `mean(cov)/nlevels(Env)` for each slope.
 
 Write $D=[L_b,L_u]$. The target is $t=L_b\beta+L_u u$ and its predictor is
@@ -195,8 +216,8 @@ SEDs and pairwise tests retain their PEV-based meaning.
 
 - levels:
 
-  The named list of selections and resolved numeric settings, separate from
-  `Dtable`. Reuse it with `levels=p$levels`.
+  The named list of selections, averaging weights and resolved numeric
+  settings, separate from `Dtable`. Reuse it with `levels=p$levels`.
 
 - sed, avsed, pairwise:
 
@@ -239,130 +260,34 @@ m3 <- mmes(fixed=Y ~ V + N + V:N ,
 
 m3 <- postPEV(m3, mode = 2)
  
-#############################
-## predict means for nitrogen
-#############################
-Dt <- m3$Dtable; Dt
-#>     type           term include average
-#> 1  fixed              1   FALSE   FALSE
-#> 2  fixed              V   FALSE   FALSE
-#> 3  fixed              N   FALSE   FALSE
-#> 4  fixed            V:N   FALSE   FALSE
-#> 5 random    vsm(ism(B))   FALSE   FALSE
-#> 6 random vsm(ism(B:MP))   FALSE   FALSE
-# first fixed effect just average
-Dt[1,"average"] = TRUE
-# second fixed effect include
-Dt[2,"include"] = TRUE
-# third fixed effect include and average
-Dt[3,"include"] = TRUE
-Dt[3,"average"] = TRUE
-Dt
-#>     type           term include average
-#> 1  fixed              1   FALSE    TRUE
-#> 2  fixed              V    TRUE   FALSE
-#> 3  fixed              N    TRUE    TRUE
-#> 4  fixed            V:N   FALSE   FALSE
-#> 5 random    vsm(ism(B))   FALSE   FALSE
-#> 6 random vsm(ism(B:MP))   FALSE   FALSE
-
-pp=predict(object=m3, Dtable=Dt, D="N")
-pp$pvals
-#>       N predicted.value std.error
-#> 0     0        78.16667  13.31593
-#> 0.2 0.2        82.79167  13.99152
-#> 0.4 0.4        86.83333  13.99152
-#> 0.6 0.6        89.37500  13.99152
-
-#############################
-## predict means for variety
-#############################
-
-Dt <- m3$Dtable; Dt
-#>     type           term include average
-#> 1  fixed              1   FALSE   FALSE
-#> 2  fixed              V   FALSE   FALSE
-#> 3  fixed              N   FALSE   FALSE
-#> 4  fixed            V:N   FALSE   FALSE
-#> 5 random    vsm(ism(B))   FALSE   FALSE
-#> 6 random vsm(ism(B:MP))   FALSE   FALSE
-# first fixed effect include
-Dt[1,"include"] = TRUE
-# second fixed effect just average
-Dt[2,"average"] = TRUE
-# third fixed effect include and average
-Dt[3,"include"] = TRUE
-Dt[3,"average"] = TRUE
-Dt
+## Nitrogen means average V and the V part of V:N.
+nitrogen <- predict(m3, D="N")
+nitrogen$Dtable
 #>     type           term include average
 #> 1  fixed              1    TRUE   FALSE
 #> 2  fixed              V   FALSE    TRUE
-#> 3  fixed              N    TRUE    TRUE
-#> 4  fixed            V:N   FALSE   FALSE
+#> 3  fixed              N    TRUE   FALSE
+#> 4  fixed            V:N    TRUE    TRUE
 #> 5 random    vsm(ism(B))   FALSE   FALSE
 #> 6 random vsm(ism(B:MP))   FALSE   FALSE
+nitrogen$pvals
+#>       N predicted.value std.error      pev var.u
+#> 0     0        79.38889  7.174711 51.47648     0
+#> 0.2 0.2        98.88889  7.174711 51.47648     0
+#> 0.4 0.4       114.22222  7.174711 51.47648     0
+#> 0.6 0.6       123.38889  7.174711 51.47648     0
+predict(m3, D="V")$pvals
+predict(m3, D="N:V")$pvals
 
-pp=predict(object=m3, Dtable=Dt, D="V")
-pp$pvals
-#>                     V predicted.value std.error
-#> GoldenRain GoldenRain        103.8889  7.671521
-#> Marvellous Marvellous        103.8889  7.671521
-#> ictory         ictory        103.8889  7.671521
-
-#############################
-## predict means for nitrogen:variety
-#############################
-# prediction matrix D based on (equivalent to classify in asreml)
-Dt <- m3$Dtable; Dt
-#>     type           term include average
-#> 1  fixed              1   FALSE   FALSE
-#> 2  fixed              V   FALSE   FALSE
-#> 3  fixed              N   FALSE   FALSE
-#> 4  fixed            V:N   FALSE   FALSE
-#> 5 random    vsm(ism(B))   FALSE   FALSE
-#> 6 random vsm(ism(B:MP))   FALSE   FALSE
-# first fixed effect include and average
-Dt[1,"include"] = TRUE
-Dt[1,"average"] = TRUE
-# second fixed effect include and average
-Dt[2,"include"] = TRUE
-Dt[2,"average"] = TRUE
-# third fixed effect include and average
-Dt[3,"include"] = TRUE
-Dt[3,"average"] = TRUE
-Dt
-#>     type           term include average
-#> 1  fixed              1    TRUE    TRUE
-#> 2  fixed              V    TRUE    TRUE
-#> 3  fixed              N    TRUE    TRUE
-#> 4  fixed            V:N   FALSE   FALSE
-#> 5 random    vsm(ism(B))   FALSE   FALSE
-#> 6 random vsm(ism(B:MP))   FALSE   FALSE
-
-pp=predict(object=m3, Dtable=Dt, D="N:V")
-pp$pvals
-#>                               N:V predicted.value std.error
-#> N0:VGoldenRain     N0:VGoldenRain        80.00000  9.106759
-#> N0.2:VGoldenRain N0.2:VGoldenRain        84.62500  8.477256
-#> N0.4:VGoldenRain N0.4:VGoldenRain        88.66667  8.477256
-#> N0.6:VGoldenRain N0.6:VGoldenRain        91.20833  8.477256
-#> N0:VMarvellous     N0:VMarvellous        82.22222  7.871438
-#> N0.2:VMarvellous N0.2:VMarvellous        86.84722  7.470608
-#> N0.4:VMarvellous N0.4:VMarvellous        90.88889  7.470608
-#> N0.6:VMarvellous N0.6:VMarvellous        93.43056  7.470608
-#> N0:VVictory           N0:VVictory        77.16667  7.871438
-#> N0.2:VVictory       N0.2:VVictory        81.79167  7.470608
-#> N0.4:VVictory       N0.4:VVictory        85.83333  7.470608
-#> N0.6:VVictory       N0.6:VVictory        88.37500  7.470608
+## Weight two varieties across both V and V:N.
+predict(m3, D="N", levels=list(average=list(V=c(Marvellous=0.25, Victory=0.75))))$pvals
 ```
 
 Use the `levels` argument to select nitrogen levels in the requested order,
 without adding labels to `Dtable`:
 
 ```r
-Dt <- m3$Dtable
-Dt$average[Dt$term %in% c("1", "V", "V:N")] <- TRUE
-Dt$include[Dt$term %in% c("N", "V:N")] <- TRUE
+Dt <- nitrogen$Dtable
 
 p <- predict(m3, D="N", Dtable=Dt,
              levels=list(N=c("0.6", "0.2")))

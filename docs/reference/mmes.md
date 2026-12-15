@@ -47,6 +47,11 @@ mmes(fixed, random, rcov, data, W, weights=NULL,
   [`vsm`](https://covaruber.github.io/sommer/reference/vsm.md) is
   treated as an identity-covariance random effect.
 
+  For factors, `random = ~ site:entry` drops unobserved combinations,
+  whereas `random = ~ vsm(ism(site), ism(entry))` retains all
+  combinations of the observed levels. Prediction standard errors can
+  differ even when predicted values agree.
+
   The [`vsm`](https://covaruber.github.io/sommer/reference/vsm.md)
   function is the main interface for specifying structured covariance
   models for random effects. Its current covariance model is

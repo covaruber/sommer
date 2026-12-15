@@ -34,7 +34,12 @@ must be full rank (see Details).}
 \item{random}{One-sided formula with the \strong{random effects}, e.g.
 \code{~ Name + vsm(dsm(Env), ism(Name), Gu=Ainv)}. Terms without
 \code{\link{vsm}} are identity-covariance effects. See Details for the
-available covariance constructors.}
+available covariance constructors.
+
+For factors, \code{random = ~ site:entry} drops unobserved combinations,
+whereas \code{random = ~ vsm(ism(site), ism(entry))} retains all
+combinations of the observed levels. Prediction standard errors can
+differ even when predicted values agree.}
 
 \item{rcov}{One-sided formula with the \strong{residual covariance}. The
 default \code{~ units} fits one homogeneous residual variance. Structured
