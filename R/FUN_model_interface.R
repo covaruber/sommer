@@ -284,6 +284,16 @@ mmes_control <- function(formulation="henderson", optimizer=list(), mode=list(),
 #' may use an internal representation. Use model-aware methods for extraction.
 #' Response residuals for categorical models are computed by \code{residuals()}
 #' rather than stored in the shared \code{residuals} field.
+#'
+#' For Gaussian models, \code{llik} records the original-scale ML or restricted
+#' log-likelihood history. \code{logLik()} returns its final value.
+#' AIC and BIC use the number of independent estimated covariance parameters,
+#' including residual parameters; ML additionally counts the fixed-design rank.
+#' Fixed parameters and redundant equality constraints are not counted. BIC uses
+#' the number of retained observations. Compare REML criteria only for fits to
+#' the same observations with the same fixed design and coding. Compare different
+#' fixed effects using ML. Information criteria require converged fits and need
+#' caution when covariance parameters are on boundaries or weakly identified.
 #' @return A fitted \code{mmes} object. Fitted models share a documented set
 #'   of named fields; unavailable or uncomputed fields are \code{NULL}.
 #'   Their classes, field representations, and available methods depend on the

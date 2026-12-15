@@ -13,7 +13,10 @@ test_that("factor analytic random effects with dense Gu preserve exact fits", {
   fit <- suppressMessages(sommer:::.mmes_dispatch(y~envf, random=~vsm(fam(envf, 1), ism(id), Gu=relationship) +
       vsm(dsm(envf), ism(repf)), rcov=~units, data=data, control=sommer:::.mmes_control_internal(solve=list(method="cholmod"), convergence=list(maxIters=2), update=list(blendWeight=20), diagnostics=list(verbose=FALSE, dateWarning=FALSE))))
 
-  expect_equal(as.numeric(fit$llik), c(-82.9235413285111, -77.0570036960967),
+  correction <- -(nrow(data)-nlevels(data$envf)) *
+    (log(sd(data$y)) + log(2*pi)/2)
+  expect_equal(as.numeric(fit$llik), c(-82.9235413285111, -77.0570036960967) +
+                 correction,
                tolerance=1e-7)
   expect_equal(head(as.numeric(fit$bu), 4L),
                c(-0.0233242976305157, 0.305738509375516,

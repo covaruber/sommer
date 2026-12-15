@@ -321,66 +321,64 @@ test_that("factor capabilities are label independent and spatial products have e
                  car(dataset$site, adjacency, rho = 0.2),
                  antem(dataset$site), fam(dataset$site, 1L), rrm(dataset$site, 1L))
   for(shape in shapes){
-    for(mode in c("off", "force")){
-      setup <- sommer:::.mmes_dispatch(response ~ 1, random=~vsm(shape, ar1m(environment, rho=0.3), ism(id)),
-        data=dataset, control=sommer:::.mmes_control_internal(solve=list(blockSchur="off"),
-          convergence=list(maxIters=2L),
-          output=list(inverse=0L, setup=TRUE),
-          diagnostics=list(verbose=FALSE, dateWarning=FALSE)))
-      runEngine <- function(descriptors){
-        sommer:::ai_mme_sp2(setup$X, setup$Z, setup$Zind, setup$Ai, setup$yvar,
-          setup$W, setup$useH, setup$residualBlock, setup$residualIndex,
-          setup$nIters, setup$tolParConvLL, setup$tolParConvNorm, setup$tolParInv,
-          descriptors, setup$blendWeight, setup$stepWeight, FALSE,
-          responsePrepared = setup$responsePrepared, preparedMean = setup$preparedMean,
-          preparedSd = setup$preparedSd, preparedIntercept = setup$preparedIntercept)
-      }
-      reference <- runEngine(setup$covStruct)
-      anonymous <- setup$covStruct
-      anonymous[[1L]]$factors[[1L]]$model <- NULL
-      candidate <- runEngine(anonymous)
+    setup <- sommer:::.mmes_dispatch(response ~ 1, random=~vsm(shape, ar1m(environment, rho=0.3), ism(id)),
+      data=dataset, control=sommer:::.mmes_control_internal(solve=list(blockSchur="off"),
+        convergence=list(maxIters=2L),
+        output=list(inverse=0L, setup=TRUE),
+        diagnostics=list(verbose=FALSE, dateWarning=FALSE)))
+    runEngine <- function(descriptors){
+      sommer:::ai_mme_sp2(setup$X, setup$Z, setup$Zind, setup$Ai, setup$yvar,
+        setup$W, setup$useH, setup$residualBlock, setup$residualIndex,
+        setup$nIters, setup$tolParConvLL, setup$tolParConvNorm, setup$tolParInv,
+        descriptors, setup$blendWeight, setup$stepWeight, FALSE,
+        responsePrepared = setup$responsePrepared, preparedMean = setup$preparedMean,
+        preparedSd = setup$preparedSd, preparedIntercept = setup$preparedIntercept)
+    }
+    reference <- runEngine(setup$covStruct)
+    anonymous <- setup$covStruct
+    anonymous[[1L]]$factors[[1L]]$model <- NULL
+    candidate <- runEngine(anonymous)
+    for(field in c("llik", "monitor", "theta", "bu", "InfMat", "dLu", "theta_se")){
+      expect_equal(candidate[[field]], reference[[field]], tolerance = 1e-7)
+    }
+    if(identical(shape$covFactor$model, "ante")){
+      custom <- anonymous
+      descriptor <- custom[[1L]]$factors[[1L]]
+      evaluator <- local({
+        dimension <- descriptor$dim
+        innovation <- descriptor$representation$innovation
+        function(parameters){
+          transition <- diag(dimension)
+          transition[cbind(innovation$rows, innovation$columns)] <-
+            -parameters[seq_len(innovation$coefficient_count)]
+          variances <- c(1, exp(parameters[-seq_len(innovation$coefficient_count)]))
+          inverse <- solve(transition)
+          inverse %*% diag(variances) %*% t(inverse)
+        }
+      })
+      descriptor$evaluator <- list(backend = "R", fun = evaluator)
+      descriptor$derivative <- list(backend = "numeric", rel_step = 1e-6)
+      descriptor$ante_ncoef <- descriptor$ante_row <- descriptor$ante_col <- NULL
+      sommer:::.validate_covfactor(descriptor)
+      custom[[1L]]$factors[[1L]] <- descriptor
+      customFit <- runEngine(custom)
       for(field in c("llik", "monitor", "theta", "bu", "InfMat", "dLu", "theta_se")){
-        expect_equal(candidate[[field]], reference[[field]], tolerance = 1e-7)
+        expect_equal(customFit[[field]], candidate[[field]], tolerance = 1e-6)
       }
-      if(identical(shape$covFactor$model, "ante")){
-        custom <- anonymous
-        descriptor <- custom[[1L]]$factors[[1L]]
-        evaluator <- local({
-          dimension <- descriptor$dim
-          innovation <- descriptor$representation$innovation
-          function(parameters){
-            transition <- diag(dimension)
-            transition[cbind(innovation$rows, innovation$columns)] <-
-              -parameters[seq_len(innovation$coefficient_count)]
-            variances <- c(1, exp(parameters[-seq_len(innovation$coefficient_count)]))
-            inverse <- solve(transition)
-            inverse %*% diag(variances) %*% t(inverse)
-          }
-        })
-        descriptor$evaluator <- list(backend = "R", fun = evaluator)
-        descriptor$derivative <- list(backend = "numeric", rel_step = 1e-6)
-        descriptor$ante_ncoef <- descriptor$ante_row <- descriptor$ante_col <- NULL
-        sommer:::.validate_covfactor(descriptor)
-        custom[[1L]]$factors[[1L]] <- descriptor
-        customFit <- runEngine(custom)
-        for(field in c("llik", "monitor", "theta", "bu", "InfMat", "dLu", "theta_se")){
-          expect_equal(customFit[[field]], candidate[[field]], tolerance = 1e-6)
-        }
-        invalid <- descriptor
-        invalid$representation$innovation$rows[1L] <- 0L
-        expect_error(sommer:::.validate_covfactor(invalid), "Invalid modified-Cholesky")
+      invalid <- descriptor
+      invalid$representation$innovation$rows[1L] <- 0L
+      expect_error(sommer:::.validate_covfactor(invalid), "Invalid modified-Cholesky")
+    }
+    if(shape$covFactor$model %in% c("sar", "car")){
+      generic <- anonymous
+      generic[[1L]]$factors[[1L]]$representation <- list(kind = "dense")
+      baseline <- runEngine(generic)
+      for(field in c("llik", "monitor", "theta", "bu", "InfMat", "dLu", "theta_se")){
+        expect_equal(candidate[[field]], baseline[[field]], tolerance = 1e-6)
       }
-      if(shape$covFactor$model %in% c("sar", "car")){
-        generic <- anonymous
-        generic[[1L]]$factors[[1L]]$representation <- list(kind = "dense")
-        baseline <- runEngine(generic)
-        for(field in c("llik", "monitor", "theta", "bu", "InfMat", "dLu", "theta_se")){
-          expect_equal(candidate[[field]], baseline[[field]], tolerance = 1e-6)
-        }
-        invalid <- anonymous[[1L]]$factors[[1L]]
-        invalid$representation$spatial$upper <- invalid$representation$spatial$lower
-        expect_error(sommer:::.validate_covfactor(invalid), "Invalid normalized spatial")
-      }
+      invalid <- anonymous[[1L]]$factors[[1L]]
+      invalid$representation$spatial$upper <- invalid$representation$spatial$lower
+      expect_error(sommer:::.validate_covfactor(invalid), "Invalid normalized spatial")
     }
   }
 })

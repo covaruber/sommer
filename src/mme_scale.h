@@ -207,7 +207,8 @@ inline Rcpp::List fitCommonScale(
         progress.header();
       }
       progress.row(iteration + 1, likelihood, previousLikelihood,
-        regularized ? "profile-AI-reg" : "profile-AI", "off", NA_REAL, NA_REAL);
+        regularized ? "profile-AI-reg" : "profile-AI", "off", NA_REAL, NA_REAL,
+        "-", mmeLikelihoodOffset(fit, reml));
     }
     if(scoreNorm <= scoreTolerance &&
        (shape.n_cols == 0 || relativeStep < parameterTolerance ||

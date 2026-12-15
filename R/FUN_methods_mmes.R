@@ -513,11 +513,16 @@ rotate_back_mmes <- function(object){
 }
 
 "logLik.mmes" <- function(object, ...){
-  if(!inherits(object, "mmes.glmm.laplace")){
+  if(inherits(object, "mmes.glmm") &&
+     !inherits(object, "mmes.glmm.laplace")){
     stop("A marginal log-likelihood is not available for PQL fits.",
          call.=FALSE)
   }
-  structure(object$llik,
+  if(length(object$npar) != 1L || length(object$nobs) != 1L){
+    stop("Log-likelihood parameter counts are unavailable for this fit; refit the model.",
+         call.=FALSE)
+  }
+  structure(tail(as.numeric(object$llik), 1L),
     df=object$npar,
     nobs=object$nobs, class="logLik")
 }

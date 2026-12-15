@@ -528,6 +528,10 @@ version 4.4.81 (2026-09-30)
    update matrix on the -2logL scale (about half the true variance). It is now
    2*inverse(AI) over free parameters, matching the direct engine; standard
    errors in covParNative/covparams_mmes_se change accordingly.
+ + Henderson progress now reports the original-response Gaussian log likelihood,
+   including its normalizing constant and weight determinant, matching fitted
+   llik values for AI, EM/PXEM, reduced-rank and common-scale routes. Native
+   optimization objectives and likelihood acceptance are unchanged.
  + New wald_mmes(): incremental and conditional (marginality-respecting) Wald
    tests with denominator df "none", "residual", "satterthwaite" or "kr"
    (Kenward-Roger). anova(object) with a single model returns it.
@@ -1435,6 +1439,11 @@ version 4.4.90 (2026-10-13)
    post-fit group covariance/PEV retain the fitted coordinate basis.
    vcov(type="group") exposes natural-scale post-fit group-parameter
    covariance; uncertainty remains absent from fitting.
+
+ + Gaussian mmes() AIC and BIC now count independent estimated covariance
+   parameters, including residuals; ML also counts fixed-effect rank. Reported
+   Gaussian likelihoods now include original-scale normalization across engines.
+   These changes alter previously reported likelihoods and information criteria.
 
 ######################
 ## PENDINGS AND PRIORITIES

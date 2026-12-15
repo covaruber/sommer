@@ -52,14 +52,22 @@ test_that("conditional FA handles incomplete replicated records with exact REML 
   expect_equal(as.numeric(fitted(fit)), as.numeric(X%*%b + Vg%*%Py), tolerance=1e-9)
   expect_equal(tail(fit$conditionalFA$rawLikelihood,1L), ll, tolerance=1e-9)
   expect_equal(dim(fit$llik),c(1L,1L))
-  expect_equal(tail(as.numeric(fit$llik),1L), ll+(nrow(data)-ncol(X))*log(sd(data$y)),
+  expect_equal(tail(as.numeric(fit$llik),1L), ll-(nrow(data)-ncol(X))*log(2*pi)/2,
     tolerance=1e-9)
+  expect_equal(fit$npar, 0L)
   expect_equal(unname(covmatrix_mmes(fit,1L,se=FALSE)$covariance), G, tolerance=1e-10)
   expect_equal(unname(covmatrix_mmes(fit,2L,se=FALSE)$covariance), R, tolerance=1e-10)
   expect_null(fit$C)
   expect_null(fit$theta_se)
   expect_true(fit$executionPlan$admission$conditionalFA$active)
-  expect_true(all(is.finite(scores_mmes(fit, term=names(fit$uList)[1L]))))
+  term <- names(fit$uList)[1L]
+  for(scale in c(FALSE, TRUE)) for(rotate in c(FALSE, TRUE)){
+    loadings <- loadings_mmes(fit, term, varianceScale=scale, rotation=rotate)$loadings
+    expected <- fit$uList[[term]] %*% solve(G, loadings)
+    scores <- scores_mmes(fit, term, varianceScale=scale, rotation=rotate)
+    expect_true(all(is.finite(scores)))
+    expect_equal(scores, expected, tolerance=1e-9)
+  }
   expect_output(print(summary(fit)), "Covariance information omitted")
   expect_error(covmatrix_mmes(fit,1L), "Covariance information was omitted")
   expect_error(postPEV(fit), "Coefficient matrix C was not retained")
@@ -91,6 +99,8 @@ test_that("independent and shared conditional updates increase observed REML", {
     expect_lte(fit$engineDiagnostics$conditionalFA$panelColumns, 8L)
     state <- fit$conditionalFA$state
     if(!is.null(shared)){
+      expect_equal(fit$npar, fit$conditionalFA$parameterCount)
+      expect_equal(fit$AIC, -2*as.numeric(logLik(fit)) + 2*fit$npar)
       expect_equal(state$weightG+state$weightE, 1)
       expectedG <- tcrossprod(sweep(state$loading,2,sqrt(state$weightG),`*`)) +
         diag(state$specificG)
@@ -115,20 +125,6 @@ test_that("diagonal and homogeneous residuals use the same conditional blocks", 
       "did not converge")
     expect_true(all(diff(as.numeric(fit$llik)) >= -1e-8))
     expect_true(all(is.finite(fitted(fit))))
-  }
-})
-
-test_that("factor score regression uses the low-rank contraction on both scales", {
-  fixture <- .conditional_fixture()
-  fit <- sommer:::.mmes_dispatch(y~trait, random=~vsm(fam(trait,1),ism(id)), data=fixture$data,
-    control=sommer:::.mmes_control_internal(convergence=list(maxIters=2L),
-      diagnostics=list(verbose=FALSE, dateWarning=FALSE)))
-  term <- names(fit$uList)[1L]
-  for(scale in c(FALSE, TRUE)) for(rotate in c(FALSE, TRUE)){
-    loadings <- loadings_mmes(fit, term, varianceScale=scale, rotation=rotate)$loadings
-    expected <- fit$uList[[term]] %*% solve(fit$theta[[term]], loadings)
-    expect_equal(scores_mmes(fit, term, varianceScale=scale, rotation=rotate),
-      expected, tolerance=1e-9)
   }
 })
 
@@ -186,8 +182,8 @@ test_that("conditional EM converges to an independently optimized restricted lik
   expect_equal(unname(covmatrix_mmes(fit,2L,se=FALSE)$covariance)[1,1],
     exp(optimum$maximum),tolerance=1e-6)
   expect_equal(as.numeric(fit$b),evaluate(optimum$maximum,TRUE),tolerance=1e-6)
-  expect_equal(fit$AIC,-2*tail(as.numeric(fit$llik),1L)+2*ncol(X))
-  expect_equal(fit$BIC,-2*tail(as.numeric(fit$llik),1L)+log(nrow(data))*ncol(X))
+  expect_equal(fit$AIC,-2*tail(as.numeric(fit$llik),1L)+2)
+  expect_equal(fit$BIC,-2*tail(as.numeric(fit$llik),1L)+log(nrow(data)))
   controlAI <- sommer:::.mmes_control_internal(representation=list(equations="conditional"),
     convergence=list(maxIters=100L,likelihoodTol=1e-9,parameterTol=1e-7),
     output=list(covariance="none",coefficientMatrix=FALSE),

@@ -122,7 +122,7 @@
         paste0("specific", component - order)
       expandedCovStruct[[newIndex]] <- list(
         type="kron", descriptor_version=2L, dim=1L, levels=label,
-        par=stats::setNames(shapeScale, "sigma2"), free=TRUE,
+        par=stats::setNames(shapeScale, "sigma2"), free=shape$free[1L],
         par_names=paste0(rtermss[term], ":", label, ":sigma2"),
         factors=list(), sigma2_is_default=FALSE
       )
@@ -441,6 +441,7 @@
   }
   result$vcParams <- .vc_param_table(result$covStruct,
     c(names(result$partitions), names(result$theta)[length(result$theta)]))
+  result$npar <- result$npar + length(bestParameters)
   result$factorScoreAugmentation <- "profile"
   result$factorScoreProfile <- list(convergence=optimum$convergence,
     message=optimum$message, objective=bestValue, startObjective=startValue,

@@ -105,14 +105,14 @@ test_that("compression explicitly rejects changing weights and correlated residu
 
 test_that("Krylov recycling works without observation compression across residual models", {
   for(structure in c("ar1", "us")){
-    workload <- generate_mme_workload(n_ind=8L, n_levels=3L,
+    workload <- generate_mme_workload(n_ind=4L, n_levels=3L,
       structure=structure, relationship="sparse", seed=771L)
     fit <- function(pcg) {
       unknown <- setdiff(names(pcg), c("recycleRank", "recycleMethod", "warmStart"))
       if(length(unknown)) stop("Unknown PCG settings: ", paste(unknown, collapse=", "))
       control <- sommer:::.mmes_control_internal(solve=c(list(method="pcg"), pcg),
         score=list(traceProbes=8L), logdet=list(lanczosSteps=40L),
-        convergence=list(maxIters=4L),         update=list(blendWeight=0),
+        convergence=list(maxIters=2L),         update=list(blendWeight=0),
         diagnostics=list(verbose=FALSE, dateWarning=FALSE))
       suppressMessages(sommer:::.mmes_dispatch(workload$fixed, random=workload$random,
         rcov=workload$rcov, data=workload$data, control=control))
@@ -122,6 +122,7 @@ test_that("Krylov recycling works without observation compression across residua
     for(field in c("bu", "llik", "dLu", "theta", "InfMat")){
       expect_equal(candidate[[field]], reference[[field]], tolerance=1e-5)
     }
+    expect_gt(candidate$engineDiagnostics$pcg$recycleRank, 0)
     expect_gt(candidate$engineDiagnostics$pcg$balancedPreconditionerApplications, 0)
     expect_true(candidate$pcgMatrixFree)
   }

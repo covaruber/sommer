@@ -46,6 +46,19 @@ inline std::string mmePathStatus(const Rcpp::List & result, bool latentRR) {
     Rcpp::as<std::string>(diagnostics["residualEngine"]));
 }
 
+inline double mmeLikelihoodOffset(int observations, int fixed, double responseVariance,
+    bool reml, double weightLogDet) {
+  const double degrees = observations - (reml ? fixed : 0);
+  return weightLogDet - 0.5 * degrees *
+    (std::log(responseVariance) + std::log(2.0 * std::acos(-1.0)));
+}
+
+inline double mmeLikelihoodOffset(const Rcpp::List & result, bool reml) {
+  return mmeLikelihoodOffset(Rf_nrows(result["yWorking"]), Rf_xlength(result["b"]),
+    Rcpp::as<double>(result["Cscale"]), reml,
+    Rcpp::as<double>(result["weightLogDet"]));
+}
+
 class ProfileTimer {
   double * elapsedSeconds;
   std::chrono::steady_clock::time_point started;
@@ -122,10 +135,10 @@ public:
            const std::string & update, const std::string & policy,
            double trust = std::numeric_limits<double>::quiet_NaN(),
            double line = std::numeric_limits<double>::quiet_NaN(),
-           const std::string & notPD = "-") const {
+           const std::string & notPD = "-", double likelihoodOffset = 0.0) const {
     const double elapsed = std::chrono::duration<double>(
       std::chrono::steady_clock::now() - started).count();
-    print({std::to_string(iteration), number(likelihood, widths[1], 6),
+    print({std::to_string(iteration), number(likelihood + likelihoodOffset, widths[1], 6),
       number(iteration > 1 ? likelihood - previous
         : std::numeric_limits<double>::quiet_NaN(), widths[2], 4),
       update, policy, number(trust, widths[5], 3), number(line, widths[6], 3),

@@ -1009,6 +1009,7 @@ static Rcpp::List ai_mme_sp2_impl(const arma::sp_mat & X, const Rcpp::List & ZI,
   arma::mat toBoundary(nIters,nVcTotal, arma::fill::zeros ); // store which values have been set to the boundary value
   arma::vec sumToBoundary(nVcTotal, arma::fill::zeros ); // to apply sum across iterations and if a VC goes to the boundary 3 times it is fixed to the boundary
   arma::sp_mat Hs(H.n_cols,H.n_cols); // square of H matrix
+  double weightLogDet = 0.0;
   if(useH == true){ // sparse Cholesky decomposition of H if user wants to use weights
     if(!rrConditional && !emInformationOnly){
       Rcpp::Rcout << "Using the weights matrix " << arma::endl;
@@ -1027,6 +1028,9 @@ static Rcpp::List ai_mme_sp2_impl(const arma::sp_mat & X, const Rcpp::List & ZI,
     HeU = HeLLT.matrixU();
     HeU.makeCompressed();
     Hs = eigenSparseToArmaGlobal(HeU);
+    for(arma::uword i = 0; i < Hs.n_rows; ++i){
+      weightLogDet += std::log(Hs(i, i));
+    }
   }
   // Hs^{-T}, used to weight residual derivative bases.
   arma::sp_mat HsInvT;
@@ -11047,7 +11051,9 @@ for (int iIter = 0; iIter < nIters; ++iIter) {
       progress.row(iIter + 1, llik(iIter), iIter > 0 ? llik(iIter - 1) : NA_REAL,
         useHybridAI ? (finalAIExact ? "AI" : "hybrid-AI")
           : sommer::MMEProgress::update(arma::as_scalar(weightEmInf(iIter))),
-        "off", trustScale, lineSearchAlpha, notPD);
+        "off", trustScale, lineSearchAlpha, notPD,
+        sommer::mmeLikelihoodOffset(augmentedObservations, augmentedFixed, vary,
+          reml, weightLogDet));
     }
 
     dLuOut =
@@ -12049,6 +12055,7 @@ for (int iIter = 0; iIter < nIters; ++iIter) {
   }
   Rcpp::List result = Rcpp::List::create(
     Rcpp::Named("llik") = llik,
+    Rcpp::Named("weightLogDet") = weightLogDet,
     // Rcpp::Named("M") = M,
     Rcpp::Named("W") = Wout,
     Rcpp::Named("C") = Cout,

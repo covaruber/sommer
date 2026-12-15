@@ -937,7 +937,7 @@ inline Rcpp::List fitReducedRank(
     if(verbose) {
       progressPrinter.row(iteration + 1, currentLikelihood, previousLikelihood,
         MMEProgress::update(emWeight), emWeight == 0.0 ? "off" : "scheduled",
-        acceptedTrustScale, acceptedLineAlpha);
+        acceptedTrustScale, acceptedLineAlpha, "-", mmeLikelihoodOffset(result, reml));
     }
 
     if(free.is_empty()) {

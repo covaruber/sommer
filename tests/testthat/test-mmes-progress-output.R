@@ -18,3 +18,27 @@ test_that("progress reports iterations without changing numerical results", {
                  quiet[c("llik", "monitor", "theta", "bu")])
   }
 })
+
+test_that("Henderson progress uses public likelihood units across update routes", {
+  data <- expand.grid(id=factor(seq_len(4L)), trait=factor(seq_len(3L)), rep=1:2)
+  data$y <- 3 + as.integer(data$trait) + as.integer(data$id) / 2 +
+    sin(seq_len(nrow(data)))
+  W <- diag(seq(0.7, 1.3, length.out=nrow(data))) + 0.01
+  for(objective in c("reml", "ml")){
+    for(route in c("ai", "em", "pxem", "rr", "profile")){
+      update <- switch(route, ai=list(blendWeight=0),
+        em=list(blendWeight=1), pxem=list(recovery="pxem", blendWeight=1),
+        rr=list(blendWeight=0), profile=list(commonScale="force", blendWeight=0))
+      output <- capture.output(fit <- sommer:::.mmes_dispatch(y~trait,
+        random=if(route == "rr") ~vsm(rrm(trait, 1L), ism(id)) else ~id,
+        data=data, W=W,
+        control=sommer:::.mmes_control_internal(task=list(objective=objective),
+          update=update, convergence=list(maxIters=2L),
+          diagnostics=list(verbose=TRUE, dateWarning=FALSE))))
+      rows <- strsplit(trimws(grep("^ +[0-9]+ +", output, value=TRUE)), " +")
+      expect_equal(length(rows), length(fit$llik), info=paste(objective, route))
+      expect_equal(as.numeric(vapply(rows, `[[`, character(1), 2L)),
+        as.numeric(fit$llik), tolerance=1e-6, info=paste(objective, route))
+    }
+  }
+})

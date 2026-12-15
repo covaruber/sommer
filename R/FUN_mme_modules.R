@@ -584,6 +584,30 @@ print.sommer_mmes_control <- function(x, ...){
     result <- do.call(".mmes_nonlinear_fit", args, envir=environment(mmes))
     result$nonlinearPathPlan <- path
   }
+  if(is.null(nonlinear) && !isTRUE(.internal$pqlInner) &&
+     inherits(result, "mmes") && !inherits(result, "mmes.glmm") &&
+     inherits(family, "family") && identical(family$family, "gaussian") &&
+     identical(family$link, "identity")){
+    if(identical(result$engine, "henderson") ||
+       identical(result$engine, "conditional-fa")){
+      fixedRank <- if(is.null(result$fixedRank)) nrow(result$b) else
+        result$fixedRank$rank
+      degrees <- result$nobs - if(isTRUE(result$REML)) fixedRank else 0L
+      correction <- -degrees * (log(stats::sd(as.numeric(result$y))) +
+        log(2*pi)/2)
+      result$llik <- result$llik + correction
+      if(!is.null(result$conditionalFA)){
+        result$conditionalFA$likelihood <- result$conditionalFA$likelihood + correction
+        result$conditionalFA$likelihoodOffset <-
+          result$conditionalFA$likelihoodOffset + correction
+      }
+    }
+    # With grid augmentation:
+    # The engine counted dummy columns/rows; information criteria use the data.
+    finalLogLik <- tail(as.numeric(result$llik), 1L)
+    result$AIC <- -2 * finalLogLik + 2 * result$npar
+    result$BIC <- -2 * finalLogLik + log(result$nobs) * result$npar
+  }
   result$control <- control
   result$engineControl <- NULL
   if(is.list(result$engineDiagnostics)){

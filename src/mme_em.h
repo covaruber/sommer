@@ -1132,7 +1132,7 @@ inline Rcpp::List fitEMBlend(
         progress.row(iteration + 1, likelihood, progressPrevious, progressUpdate,
           regularizedAI && weight == 0.0 ? "info-solve"
             : MMEProgress::policy(adaptive, parameterExpanded, weight, recoveryReason),
-          progressTrust, progressLine);
+          progressTrust, progressLine, "-", mmeLikelihoodOffset(result, reml));
       }
     };
     if(tangent.n_cols == 0) {

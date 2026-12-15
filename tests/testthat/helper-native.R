@@ -1,3 +1,10 @@
+.native_mme_loglik <- function(result, reml=TRUE){
+  # Native fits retain the standardized objective without Gaussian constants.
+  degrees <- nrow(result$yWorking) - if(reml) length(result$b) else 0L
+  result$llik + result$weightLogDet -
+    degrees * (log(result$Cscale) + log(2*pi)) / 2
+}
+
 .native_require <- function(condition, reason){
   if(isTRUE(condition)) return(invisible(NULL))
   if(identical(Sys.getenv("SOMMER_REQUIRE_NATIVE"), "true")){

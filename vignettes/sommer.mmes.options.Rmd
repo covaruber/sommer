@@ -689,13 +689,12 @@ its earlier machine-precision floor, so optima at numerical boundaries need
 not match exactly between optimizers.
 
 `conditionalFA$rawLikelihood` retains this original-scale objective.
-For compatibility with the ordinary solver's standardized-response reporting,
-`llik` and `conditionalFA$likelihood` add
-$(n-\operatorname{ncol}(X))\log(\operatorname{sd}(y))$.
-This constant does not affect updates or convergence. `AIC` and `BIC`
-retain the existing solver's fixed-design-column penalty convention; the
-covariance-model parameter count is recorded separately rather than silently
-changing those established fields.
+`llik` and `conditionalFA$likelihood` include the Gaussian normalization
+constant $-(n-\operatorname{ncol}(X))\log(2\pi)/2$, matching the ordinary
+Gaussian engines. This constant does not affect updates or convergence.
+REML `AIC` and `BIC` count independent estimated covariance parameters, including
+residual parameters. `conditionalFA$parameterCount` records this count; BIC
+uses the number of retained observations.
 
 ### Reuse and memory policy
 

@@ -133,10 +133,6 @@
     result$yWorking <- if(is.matrix(result$yWorking))
       result$yWorking[seq_len(n), , drop=FALSE] else result$yWorking[seq_len(n)]
   }
-  # The engine counted dummy columns/rows; information criteria use the data.
-  finalLogLik <- result$llik[length(result$llik)]
-  result$AIC <- -2 * finalLogLik + 2 * p
-  result$BIC <- -2 * finalLogLik + log(n) * p
   if(is.list(result$engineDiagnostics)){
     result$engineDiagnostics$gridAugmentation <- list(active=TRUE,
       cells=m, observed=n, blocks=info$blocks)

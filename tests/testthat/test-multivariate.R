@@ -107,6 +107,8 @@ test_that("weighted complete-block Kronecker residual agrees across engines", {
   henderson <- fit(TRUE)
   direct <- fit(FALSE)
   expect_equal(unlist(henderson$covPar), unlist(direct$covPar), tolerance=1e-5)
+  expect_equal(as.numeric(logLik(henderson)), as.numeric(logLik(direct)),
+    tolerance=1e-6)
   weightedIdentity <- fit(TRUE, diag(length(weights)))
   unweighted <- fit(TRUE, NULL)
   expect_equal(unlist(weightedIdentity$covPar), unlist(unweighted$covPar),

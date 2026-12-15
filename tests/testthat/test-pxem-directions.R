@@ -307,7 +307,8 @@ test_that("PX schedules skip endpoint work and refresh final inference", {
       expect_equal(fitted[[field]], reference[[field]], tolerance=1e-9)
     }
     expect_equal(as.numeric(fitted$bu), as.numeric(reference$bu), tolerance=1e-9)
-    expect_equal(tail(c(fitted$llik), 1L), tail(c(reference$llik), 1L), tolerance=1e-9)
+    expect_equal(tail(c(fitted$llik), 1L),
+      tail(c(.native_mme_loglik(reference, setup$REML)), 1L), tolerance=1e-9)
   }
   for(solver in c("ldlt", "cholmod")){
     fitted <- sommer:::.mmes_dispatch(y~site, random=~id, data=dataset, control=sommer:::.mmes_control_internal(update=list(recovery="pxem", blendWeight=1), convergence=list(maxIters=3L), solve=list(method=solver), diagnostics=list(verbose=FALSE, dateWarning=FALSE)))

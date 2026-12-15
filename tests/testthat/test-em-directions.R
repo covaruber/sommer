@@ -358,7 +358,8 @@ test_that("final scores, information, and uncertainty match accepted parameters"
       expect_equal(fitted[[field]], reference[[field]], tolerance=1e-9)
     }
     expect_equal(as.numeric(fitted$bu), as.numeric(reference$bu), tolerance=1e-9)
-    expect_equal(tail(c(fitted$llik), 1L), tail(c(reference$llik), 1L), tolerance=1e-9)
+    expect_equal(tail(c(fitted$llik), 1L),
+      tail(c(.native_mme_loglik(reference, setup$REML)), 1L), tolerance=1e-9)
   }
 })
 

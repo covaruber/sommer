@@ -48,7 +48,110 @@ test_that("direct diallel fitting reaches the variance boundary without freezing
   expect_equal(tail(as.numeric(fit$llik), 1L),
     .direct_scalar_likelihood(setup, variances), tolerance=1e-8)
   expect_equal(as.numeric(tail(t(fit$monitor), 1L)), variances, tolerance=1e-10)
-  expect_equal(fit$AIC, -2*tail(as.numeric(fit$llik), 1L)+2*ncol(setup$X))
+  expect_equal(fit$AIC, -2*tail(as.numeric(fit$llik), 1L)+
+    2*sum(setup$vcParams$free))
+})
+
+test_that("Gaussian likelihood and criteria use independent estimated parameters", {
+  set.seed(502)
+  data <- data.frame(group=factor(rep(seq_len(8), each=5)),
+    x=rep(seq(-1, 1, length.out=5), 8))
+  data$y <- 3 + data$x + rep(rnorm(8), each=5) + rnorm(nrow(data), sd=.4)
+  X <- model.matrix(~x, data)
+  Z <- model.matrix(~0+group, data)
+  n <- nrow(data)
+  p <- ncol(X)
+
+  for(objective in c("reml", "ml")){
+    fits <- lapply(c("henderson", "direct"), function(formulation)
+      mmes(y~x, random=~group, data=data,
+        method=mmes_method(objective=objective),
+        control=mmes_control(formulation=formulation,
+          convergence=list(maxIters=100L, likelihoodTol=1e-9, parameterTol=1e-9),
+          diagnostics=list(verbose=FALSE, dateWarning=FALSE))))
+    for(fit in fits){
+      variance <- fit$covParNative$estimate
+      V <- variance[1L]*tcrossprod(Z) + diag(variance[2L], n)
+      ViX <- solve(V, X)
+      Q <- crossprod(X, ViX)
+      residual <- data$y - X %*% solve(Q, crossprod(ViX, data$y))
+      reml <- objective == "reml"
+      likelihood <- -.5 * (as.numeric(determinant(V, logarithm=TRUE)$modulus) +
+        if(reml) as.numeric(determinant(Q, logarithm=TRUE)$modulus) else 0) -
+        .5 * (sum(residual * solve(V, residual)) +
+          (n-if(reml) p else 0L)*log(2*pi))
+      count <- 2L + if(reml) 0L else p
+      expect_true(fit$convergence)
+      expect_equal(as.numeric(logLik(fit)), likelihood, tolerance=1e-8)
+      expect_equal(attr(logLik(fit), "df"), count)
+      expect_equal(nobs(fit), n)
+      expect_equal(fit$AIC, -2*likelihood + 2*count, tolerance=1e-8)
+      expect_equal(fit$BIC, -2*likelihood + log(n)*count, tolerance=1e-8)
+      expect_equal(AIC(fit), fit$AIC)
+      expect_equal(BIC(fit), fit$BIC)
+      expect_equal(AIC(fit, k=3), -2*likelihood + 3*count, tolerance=1e-8)
+    }
+    expect_equal(as.numeric(logLik(fits[[1L]])), as.numeric(logLik(fits[[2L]])),
+      tolerance=1e-8)
+    expect_equal(AIC(fits[[1L]], fits[[2L]])$AIC,
+      c(fits[[1L]]$AIC, fits[[2L]]$AIC))
+  }
+
+  for(formulation in c("henderson", "direct")){
+    control <- mmes_control(formulation=formulation,
+      diagnostics=list(verbose=FALSE, dateWarning=FALSE))
+    tied <- mmes(y~x, random=~group, data=data,
+      vcc=data.frame(parameter=1:2, group=1L), control=control)
+    fixed <- mmes(y~x,
+      random=~vsm(ism(group), sigma2=1, fixedSigma2=TRUE),
+      data=data, control=control)
+    tiedFixed <- mmes(y~x,
+      random=~vsm(ism(group), sigma2=1, fixedSigma2=TRUE),
+      data=data, vcc=data.frame(parameter=1:2, group=1L), control=control)
+    expect_equal(tied$npar, 1L)
+    expect_equal(fixed$npar, 1L)
+    expect_equal(tiedFixed$npar, 0L)
+    expect_equal(attr(logLik(tied), "df"), 1L)
+    expect_equal(attr(logLik(fixed), "df"), 1L)
+    expect_equal(tied$AIC, -2*as.numeric(logLik(tied)) + 2)
+    expect_equal(fixed$AIC, -2*as.numeric(logLik(fixed)) + 2)
+  }
+})
+
+test_that("diagonal and factor-analytic REML criteria count covariance complexity", {
+  set.seed(503)
+  data <- expand.grid(env=factor(letters[1:3]), group=factor(seq_len(10)),
+    replicate=seq_len(2))
+  data$y <- rnorm(nrow(data))
+  control <- mmes_control(convergence=list(maxIters=2L),
+    output=list(covariance="none"), diagnostics=list(verbose=FALSE, dateWarning=FALSE))
+  diagonal <- mmes(y~env, random=~vsm(dsm(env), ism(group)),
+    data=data, control=control)
+  fa <- mmes(y~env, random=~vsm(fam(env, 1L), ism(group)),
+    data=data, control=control)
+  expect_equal(diagonal$npar, 4L)
+  expect_equal(fa$npar, 7L)
+  expect_equal(diagonal$AIC + 2*as.numeric(logLik(diagonal)), 8)
+  expect_equal(fa$AIC + 2*as.numeric(logLik(fa)), 14)
+})
+
+test_that("weighted Gaussian likelihoods agree across engines", {
+  set.seed(504)
+  data <- data.frame(group=factor(rep(seq_len(6), each=4)),
+    x=rep(seq_len(4), 6))
+  data$y <- data$x + rnorm(nrow(data))
+  W <- diag(nrow(data)) + 0.05*tcrossprod(rep(c(1, -1), nrow(data)/2))
+  for(objective in c("reml", "ml")){
+    fits <- lapply(c("henderson", "direct"), function(formulation)
+      mmes(y~x, random=~vsm(ism(group), sigma2=1, fixedSigma2=TRUE),
+        rcov=~vsm(ism(units), sigma2=2, fixedSigma2=TRUE),
+        data=data, W=W, method=mmes_method(objective=objective),
+        control=mmes_control(formulation=formulation,
+          diagnostics=list(verbose=FALSE, dateWarning=FALSE))))
+    expect_equal(as.numeric(logLik(fits[[1L]])), as.numeric(logLik(fits[[2L]])),
+      tolerance=1e-8)
+    expect_equal(fits[[1L]]$AIC, fits[[2L]]$AIC, tolerance=1e-8)
+  }
 })
 
 test_that("direct stopping never treats tiny updates or iteration limits as convergence", {

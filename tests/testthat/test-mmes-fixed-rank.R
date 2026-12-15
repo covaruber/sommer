@@ -85,7 +85,8 @@ test_that("both engines preserve fits and random partitions under ML and REML", 
       expect_equal(reducedFit$partitions[[1L]][1L, 1L], 6)
       expect_equal(ncol(reducedFit$W), nrow(reducedFit$bu))
       expect_equal(nrow(reducedFit$coefficientMap), nrow(reducedFit$bu))
-      expect_equal(reducedFit$AIC + 2 * tail(as.numeric(reducedFit$llik), 1L), 8,
+      expect_equal(reducedFit$AIC + 2 * tail(as.numeric(reducedFit$llik), 1L),
+                   if(objectiveName == "reml") 4 else 12,
                    tolerance=1e-8)
       fixedSummary <- summary(reducedFit)$betas
       expect_true(all(is.na(fixedSummary$Std.Error[reducedFit$fixedRank$omitted])))

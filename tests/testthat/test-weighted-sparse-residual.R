@@ -133,6 +133,10 @@ test_that("batched irregular weighted residual assembly preserves REML and ML", 
   for(index in seq_along(reference)){
     fit <- suppressMessages(sommer:::.mmes_dispatch(y~env, random=~id, rcov=~vsm(usm(env), ism(units)), data=data, W=weights, control=sommer:::.mmes_control_internal(convergence=list(maxIters=3), solve=list(method="ldlt"), task=list(objective=if(index == 1L) "reml" else "ml"), update=list(blendWeight=if(index == 1L) 20 else 0), diagnostics=list(verbose=FALSE, dateWarning=FALSE))))
     expect_equal(unname(unlist(fit$covPar)), reference[[index]], tolerance=1e-8)
-    expect_equal(tail(as.numeric(fit$llik), 1L), likelihood[index], tolerance=1e-8)
+    degrees <- nrow(data) - if(index == 1L) nlevels(data$env) else 0L
+    correction <- -degrees*(log(sd(data$y)) + log(2*pi)/2) +
+      as.numeric(determinant(weights, logarithm=TRUE)$modulus)/2
+    expect_equal(tail(as.numeric(fit$llik), 1L), likelihood[index] + correction,
+      tolerance=1e-8)
   }
 })

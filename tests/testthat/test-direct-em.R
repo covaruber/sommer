@@ -233,7 +233,7 @@ test_that("direct EM keeps evaluated states, PEV, and original-scale inference c
     as.numeric(unlist(fitted$covPar)), tolerance=1e-9)
   expect_true(all(is.finite(fitted$theta_se)))
   expect_equal(fitted$AIC, -2*tail(as.numeric(fitted$llik), 1L) +
-    2*ncol(model.matrix(~trait, dataset)))
+    4)
   expect_error(fitModel(iterations=2L, denseMemoryMB=0.01),
     "Exact direct EM moments exceed denseMemoryMB")
 })

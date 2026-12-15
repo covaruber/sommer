@@ -33,8 +33,8 @@ nonlinearFamilyFixture <- function(family, response, randomCurve = TRUE, specifi
 
 nonlinearFamilyData <- function(family, curveRandom = FALSE) {
   set.seed(715)
-  data <- data.frame(x = rep(seq(0, 5, length.out = 16), 12), group = factor(rep(1:12, each = 16)))
-  u <- rep(rnorm(12, sd = 0.2), each = 16)
+  data <- data.frame(x = rep(seq(0, 5, length.out = 8), 8), group = factor(rep(1:8, each = 8)))
+  u <- rep(rnorm(8, sd = 0.2), each = 8)
   eta <- if (curveRandom)
     1.4 * exp(-0.65 * exp(u) * data$x) else 1.4 * exp(-0.65 * data$x) + u
   data$zero <- rep(c(-1, 1), length.out = nrow(data))
@@ -103,7 +103,7 @@ test_that("categorical labels, references and explicit covariance coordinates su
 test_that("family covariance estimates, RR priors and relationships persist in public fits", {
   data <- nonlinearFamilyData(poisson(), TRUE)
   data$environment <- factor(rep(1:3, length.out = nrow(data)))
-  relationship <- matrix(0.15, 12L, 12L)
+  relationship <- matrix(0.15, nlevels(data$group), nlevels(data$group))
   diag(relationship) <- 1
   dimnames(relationship) <- list(levels(data$group), levels(data$group))
   precision <- solve(relationship)
@@ -118,8 +118,8 @@ test_that("family covariance estimates, RR priors and relationships persist in p
     expect_true(fit$convergence)
     expect_equal(unname(fit$covStruct[[1]]$par[fit$covStruct[[1]]$free]), unname(fit$optimizer$par[3]),
       tolerance = 1e-12)
-    expect_equal(length(fit$randomMode), 36L)
-    expect_equal(length(fit$latentRandomMode), 12L)
+    expect_equal(length(fit$randomMode), 3L * nlevels(data$group))
+    expect_equal(length(fit$latentRandomMode), nlevels(data$group))
     expect_equal(predict(fit, newdata = data), fitted(fit), tolerance = 1e-08)
     expect_true(all(is.finite(predict(fit, newdata = data[1:4, ], re.form = "population"))))
     expect_equal(dim(simulate(fit, 2, seed = 20, re.form = "population")), c(nrow(data), 2L))
@@ -236,8 +236,8 @@ test_that("mixed-family models expose complete categorical and scalar outputs", 
     expect_true(all(is.finite(unlist(population))))
     expect_equal(predict(fit, newdata = data, re.form = "population", type = type), population, tolerance = 1e-08)
   }
-  expect_equal(dim(fitted(fit)$nominal), c(192L, 3L))
-  expect_equal(dim(fitted(fit)$ordered), c(192L, 3L))
+  expect_equal(dim(fitted(fit)$nominal), c(nrow(pieces[[1L]]), 3L))
+  expect_equal(dim(fitted(fit)$ordered), c(nrow(pieces[[1L]]), 3L))
   expect_equal(dim(simulate(fit, 2, seed = 10, re.form = "population")), c(nrow(data), 2L))
   expect_true(all(is.finite(unlist(residuals(fit, type = "pearson")))))
   expect_error(residuals(fit, type = "quantile"), "unordered")

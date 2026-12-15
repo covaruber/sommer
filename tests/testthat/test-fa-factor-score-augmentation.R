@@ -67,6 +67,25 @@ test_that("compound-symmetry augmentation matches marginal fits", {
   }
 })
 
+test_that("fixed-shape augmentation preserves a fixed covariance scale", {
+  set.seed(87)
+  data <- expand.grid(env=factor(letters[1:3]), id=factor(seq_len(8)))
+  data$y <- rnorm(nrow(data))
+  shape <- fam(data$env, 1L, fixed=rep(TRUE, 5L))
+  fits <- lapply(c("none", "fixed-shape"), function(mode)
+    sommer:::.mmes_dispatch(y~env,
+      random=~vsm(shape, ism(id), sigma2=2, fixedSigma2=TRUE),
+      data=data, control=sommer:::.mmes_control_internal(
+        representation=list(factorScores=mode),
+        convergence=list(maxIters=60L, likelihoodTol=1e-10, parameterTol=1e-10),
+        diagnostics=list(verbose=FALSE, dateWarning=FALSE))))
+  expect_equal(fits[[2L]]$npar, 1L)
+  expect_equal(unname(fits[[2L]]$covPar[[1L]][1L]), 2, tolerance=1e-10)
+  expect_equal(as.numeric(logLik(fits[[2L]])), as.numeric(logLik(fits[[1L]])),
+    tolerance=1e-8)
+  expect_equal(fits[[2L]]$AIC, fits[[1L]]$AIC, tolerance=1e-8)
+})
+
 test_that("augmented prediction contrasts map to the original-effect coefficients", {
   set.seed(83)
   data <- expand.grid(env=factor(letters[1:3]), id=factor(seq_len(5L)))
@@ -91,6 +110,8 @@ test_that("profile mode optimizes free FA shapes using augmented REML", {
   profile <- sommer:::.mmes_dispatch(y~env, random=~vsm(shape, ism(id)), rcov=~units, data=data, control=sommer:::.mmes_control_internal(convergence=list(maxIters=1), output=list(inverse=0), solve=list(method="ldlt"), diagnostics=list(verbose=FALSE, dateWarning=FALSE), representation=list(factorScores="profile")))
   expect_identical(profile$factorScoreAugmentation, "profile")
   expect_identical(profile$CRepresentation, "factor-score-augmented")
+  expect_equal(profile$npar, sum(profile$vcParams$free))
+  expect_equal(profile$AIC, -2*as.numeric(logLik(profile)) + 2*profile$npar)
   expect_gt(profile$factorScoreProfile$profileEvaluations, 1L)
   expect_gt(profile$factorScoreProfile$warmStartedEvaluations, 0L)
   expect_equal(profile$factorScoreProfile$totalSymbolicAnalyses, 1L)
@@ -100,6 +121,14 @@ test_that("profile mode optimizes free FA shapes using augmented REML", {
                     initial$covStruct[[1L]]$par[-1L][initial$covStruct[[1L]]$free[-1L]])), 1e-5)
   expect_true(all(is.finite(covparams_mmes(profile)$estimate)))
   expect_true(anyNA(profile$theta_se))
+  fixedScale <- sommer:::.mmes_dispatch(y~env,
+    random=~vsm(shape, ism(id), sigma2=2, fixedSigma2=TRUE),
+    data=data, control=sommer:::.mmes_control_internal(
+      convergence=list(maxIters=1), output=list(inverse=0),
+      diagnostics=list(verbose=FALSE, dateWarning=FALSE),
+      representation=list(factorScores="profile")))
+  expect_equal(fixedScale$npar, sum(fixedScale$vcParams$free))
+  expect_equal(unname(fixedScale$covPar[[1L]][1L]), 2, tolerance=1e-10)
   if(profile$factorScoreProfile$convergence != 0L){
     expect_false(profile$convergence)
   }

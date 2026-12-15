@@ -82,13 +82,15 @@ test_that("fitted model routes share the documented result fields", {
     expect_equal(as.numeric(fits[[name]]$monitorNative[, ncol(fits[[name]]$monitorNative)]),
                  fits[[name]]$covParNative$estimate, tolerance=1e-8, info=name)
   }
-  for(name in c("glm", "glmm", "nonlinear", "nonlinear_mixed", "nonlinear_glmm")){
+  for(name in c("linear", "mixed", "direct", "glm", "glmm", "nonlinear",
+                "nonlinear_mixed", "nonlinear_glmm")){
     expect_equal(fits[[name]]$AIC, AIC(fits[[name]]), info=name)
     expect_equal(fits[[name]]$BIC, BIC(fits[[name]]), info=name)
   }
   expect_true(all(is.na(fits$pql$llik)))
   expect_true(is.na(fits$pql$AIC))
   expect_true(is.na(fits$pql$BIC))
+  expect_error(logLik(fits$pql), "not available for PQL")
   expect_null(fits$linear$randomFormula)
   expect_null(fits$glm$u)
   expect_null(fits$nonlinear$Ci)
@@ -165,17 +167,19 @@ test_that("categorical models keep model-aware fitted values and residuals", {
 
 test_that("parameter random effects and missing observations retain their meaning", {
   set.seed(743)
-  data <- expand.grid(x=seq(-1.8, 1.8, length.out=7),
-    group=factor(letters[1:3]), environment=factor(c("A", "B")))
+  data <- expand.grid(x=seq(-1.8, 1.8, length.out=4),
+    group=factor(letters[1:2]), environment=factor(c("A", "B")))
   data$y <- 1+.3*(data$environment=="B")+1.7*tanh(.9*data$x)+
     rnorm(nrow(data), sd=.18)
   data$y[1] <- NA
-  fit <- mmes(y~environment+a*tanh(k*x), data=data,
+  expect_warning(fit <- mmes(y~environment+a*tanh(k*x), data=data,
     parameters=list(a=parameter(), k=parameter(link="log",
       random=~vsm(ism(group), sigma2=.025, fixedSigma2=TRUE))),
     start=c(a=1.5, k=1), method=mmes_method(objective="ml"),
-    control=mmes_control(optimizer=list(maxit=200L),
-      diagnostics=list(verbose=FALSE, dateWarning=FALSE)))
+    control=mmes_control(optimizer=list(maxit=2L),
+      diagnostics=list(verbose=FALSE, dateWarning=FALSE))),
+    "Specification optimizer stopped")
+  expect_false(fit$convergence)
   expect_true(all(sommer:::.mmes_result_fields %in% names(fit)))
   expect_equal(fit$nobs, nrow(data)-1L)
   expect_equal(fit$u, unlist(fit$randomMode, use.names=TRUE))

@@ -1444,6 +1444,19 @@
         fixedInformationJitter=res$engineDiagnostics$direct$fixedInformationJitter)
     }
   }
+  if(!is.null(res$weightLogDet)){
+    if(!.pqlInner || !is.null(factorScoreInfo)){
+      res$llik <- res$llik + res$weightLogDet
+    }
+    res$weightLogDet <- NULL
+  }
+  if(!.pqlInner || !is.null(factorScoreInfo)){
+    covarianceMap <- attr(covStruct, "vcmap")$T
+    covarianceCount <- if(conditionalFA) res$conditionalFA$parameterCount else
+      if(!is.null(covarianceMap)) ncol(covarianceMap) else sum(vcParams$free)
+    res$nobs <- nrow(yvar)
+    res$npar <- covarianceCount + if(REML) 0L else ncol(X)
+  }
   if(nzchar(reducedAIReason)){
     res$engineDiagnostics$reducedAI <- list(active=FALSE,
       fallbackReason=reducedAIReason)

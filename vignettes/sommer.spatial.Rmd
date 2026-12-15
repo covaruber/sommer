@@ -150,7 +150,13 @@ fits <- list(
 
 ### 3.3 Comparing the models
 
-Because all models have the same fixed effects, their REML log-likelihoods (and AIC) can be compared directly; higher log-likelihood and lower AIC are better. Since we simulated the data, we can also compute how well each model ranks the genotypes: the correlation between the estimated genotype effects (BLUPs) and the true genetic values.
+For converged fits to the same observations with the same fixed design, REML
+log-likelihoods and AIC can be compared. AIC penalizes independent estimated
+covariance parameters, while log-likelihood alone does not. These example
+fits use only one iteration, so their values illustrate the output rather than
+support model selection. Since we simulated the data, we can also compute how
+well each model ranks the genotypes: the correlation between the estimated
+genotype effects (BLUPs) and the true genetic values.
 
 ```{r}
 compare <- t(sapply(fits, function(m){
@@ -163,7 +169,9 @@ compare <- t(sapply(fits, function(m){
 knitr::kable(round(compare, 3))
 ```
 
-The pattern is typical of real trials. Ignoring the field (M0) gives the worst fit and the least accurate ranking. Row and column effects (M1) capture strips; splines (M2) capture a smooth trend; the AR1 models (M3, M4) capture the local, patchy variation and fit best. Better spatial modelling translates directly into more accurate genotype rankings, which is the reason to do it.
+Row and column effects (M1) capture strips; splines (M2) capture a smooth
+trend; the AR1 models (M3, M4) capture local, patchy variation. Refit to
+convergence before interpreting these model comparisons or genotype rankings.
 
 ### 3.4 Reading the estimated parameters
 
@@ -484,13 +492,13 @@ At convergence, spatial variances and correlations should be close to those of t
 
 When to use which formulation:
 
-* The random-field model is a **different model**: it separates a smooth spatial field from independent plot noise. This is often a better description of real trials, which usually have some plot-to-plot noise (the residual plus spatial-effect model of Gilmour et al. 1997). Compare the two models by REML log-likelihood or AIC, since they have the same fixed effects.
+* The random-field model is a **different model**: it separates a smooth spatial field from independent plot noise. This is often a better description of real trials, which usually have some plot-to-plot noise (the residual plus spatial-effect model of Gilmour et al. 1997). Refit to convergence before comparing REML AIC; the models must use the same observations and fixed design.
 * It adds one coefficient for **every grid position** (observed or not) of every trial, so the mixed model equations grow by the size of the field. The AR1 precisions are sparse, so this stays tractable. However, with large trials the `dsumm()` residual with automatic augmentation is usually considerably faster, because it adds only the missing cells.
 * Missing plots need no special treatment in the random-field model: unobserved positions are simply predicted.
 
 ## 5. Practical advice
 
-* **Start simple and add structure.** Fit the model without spatial terms, add row and column effects, then AR1 structures, and compare log-likelihoods or AIC for models with the same fixed effects.
+* **Start simple and add structure.** Fit the model without spatial terms, add row and column effects, then AR1 structures. Compare REML AIC for converged fits to the same observations with the same fixed design.
 * **Look at the data.** Heatmaps of the raw data and of the residuals (`residuals(fit)` against range and row) show whether spatial patterns remain.
 * **Watch for boundary estimates.** A correlation estimated very close to 1 (e.g. 0.99) often means a smooth trend across the whole field. Adding a linear trend in that direction as a fixed effect, random row/column effects, or a spline usually gives a better-behaved model.
 * **Use the design.** Replicates and incomplete blocks are part of the design and are usually kept as fixed or random effects alongside the spatial terms.

@@ -212,6 +212,19 @@ The same call can also solve the mixed model equations for known variance
 components (genetic evaluation).
 }
 \details{
+\strong{Gaussian likelihood and information criteria.}
+For Gaussian models, \code{llik} records the original-scale ML or restricted
+log-likelihood history. \code{logLik()} returns its final value. AIC and BIC
+count independent estimated covariance parameters, including residual
+parameters; ML additionally counts the fixed-design rank. Fixed parameters
+and redundant equality constraints are not counted. BIC uses the number of
+retained observations.
+
+Compare REML criteria only for fits to the same observations with the same
+fixed design and coding. Compare different fixed effects using ML. Information
+criteria require converged fits and need caution when covariance parameters
+are on boundaries or weakly identified.
+
 \strong{Specification layers.} A model is built from four independent
 pieces:
 \enumerate{
