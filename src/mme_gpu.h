@@ -31,7 +31,7 @@ public:
     }
 #else
     if(enabled_){
-      Rcpp::stop("GPU kernels require a CUDA-enabled sommer build. Install the CUDA toolkit and reinstall with SOMMER_CUDA_HOME set; use gpu=FALSE for CPU fitting.");
+      Rcpp::stop("GPU kernels require a CUDA-enabled sommer build. Install the CUDA toolkit and reinstall with SOMMER_CUDA_HOME set (on Windows: $env:SOMMER_CUDA_HOME='C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.2'); use gpu=FALSE for CPU fitting.");
     }
 #endif
   }
@@ -44,6 +44,13 @@ public:
   }
   DenseBackend(const DenseBackend &) = delete;
   DenseBackend & operator=(const DenseBackend &) = delete;
+
+#ifdef SOMMER_HAVE_CUDA
+  // Handles are exposed read-only so the runtime status diagnostics can query
+  // library versions without constructing a second backend.
+  cublasHandle_t blasHandle() const { return blas_; }
+  cusolverDnHandle_t solverHandle() const { return solver_; }
+#endif
 
   bool cholesky(arma::mat & output, const arma::mat & input,
                 const char * layout = "upper") {
@@ -182,7 +189,9 @@ private:
   }
   static void checkSolver(cusolverStatus_t status, const char * operation){
     if(status != CUSOLVER_STATUS_SUCCESS){
-      Rcpp::stop(std::string("cuSOLVER failed during ") + operation + ".");
+      Rcpp::stop(std::string("cuSOLVER failed during ") + operation +
+        " (status " + std::to_string(static_cast<int>(status)) +
+        "); check that the cusolver DLL matches the toolkit sommer was built with.");
     }
   }
   template<typename Value> class Buffer {
@@ -198,7 +207,13 @@ private:
           static_cast<double>(bytes), runtime_.cudaGetErrorString(status));
       }
     }
-    ~Buffer(){ if(pointer_){ runtime_.cudaFree(pointer_); } }
+    ~Buffer(){
+      if(pointer_){
+        // cudaFree reports an error status on failure; the allocation is
+        // abandoned either way, so the status is intentionally not acted on.
+        (void)runtime_.cudaFree(pointer_);
+      }
+    }
     Buffer(const Buffer &) = delete;
     Buffer & operator=(const Buffer &) = delete;
     Value * get() const { return pointer_; }

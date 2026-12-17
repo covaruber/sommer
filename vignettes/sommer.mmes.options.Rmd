@@ -979,8 +979,10 @@ Examples of coupled prerequisites:
   output (`output$inverse=1`); `output$panelSize` controls full-inverse panels
   (`output$inverse=2`), and diagonal `postPEV()` panels for direct fits.
 * GPU requests require a CUDA-enabled Henderson build and usable CUDA runtime
-  and device. Direct inversion and the known-covariance solve path remain CPU
-  paths.
+  and device. CUDA 12 and 13 toolkits are supported on Linux and Windows; the
+  toolkit is selected at build time with `SOMMER_CUDA_HOME` and the CUDA
+  libraries are located at run time from it (see `?mmes_control`). Direct
+  inversion and the known-covariance solve path remain CPU paths.
 * `output$inverse` controls coefficient-matrix uncertainty.
   `output$covariance` controls covariance-parameter information.
   `output$coefficientMatrix` controls retained coefficient-matrix output.
