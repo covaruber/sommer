@@ -271,7 +271,8 @@ mmes_control(formulation = "henderson", optimizer = list(), mode = list(),
   \code{1000}; not a process memory cap), \code{memoryPolicy}
   (\code{"speed"} default or \code{"limit"} to enforce the budget),
   \code{gpu} (\code{FALSE} default; \code{TRUE} uses eligible dense kernels on
-  CUDA builds with usable NVIDIA libraries), \code{gpuMinSize} (minimum
+  CUDA builds with usable NVIDIA libraries; CUDA 12 and 13 toolkits are
+  supported on Linux and Windows), \code{gpuMinSize} (minimum
   kernel size for the GPU, default \code{256}), \code{blasThreads}
   (\code{NULL} default, a positive integer or \code{"auto"}; BLAS only,
   OpenMP is configured separately), \code{inverseTol} (numerical

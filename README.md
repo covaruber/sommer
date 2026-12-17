@@ -85,12 +85,27 @@ The Henderson solver uses one implementation for CPU and optional CUDA dense
 kernels. CPU is the default. Package startup checks NVIDIA hardware first, then
 CUDA readiness, and reports whether GPU use can be enabled.
 
-On Linux, install a compatible NVIDIA driver and CUDA toolkit, then build from
-source:
+Install a compatible NVIDIA driver and CUDA toolkit, then build from source.
+The CUDA toolkit is opt-in at build time; without it the package stays CPU-only.
+
+On Linux:
 
 ```sh
 SOMMER_CUDA_HOME=/path/to/cuda R CMD INSTALL --preclean .
 ```
+
+On Windows (PowerShell, with Rtools installed):
+
+```powershell
+$env:SOMMER_CUDA_HOME = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.2"
+R CMD INSTALL --preclean .
+```
+
+CUDA 12 and 13 toolkits are supported. The build only compiles against the
+toolkit headers; no CUDA library is linked into `sommer.dll`. The CUDA runtime,
+cuBLAS, and cuSOLVER DLLs are located at run time: `SOMMER_CUDA_HOME` is searched
+first (its `bin\x64` and `bin` directories on Windows), then `CUDA_PATH`, then
+the standard toolkit installation directories.
 
 Enable eligible kernels globally with `options(sommer.mme.gpu = TRUE)`, or pass
 `control = mmes_control(execution = list(gpu = TRUE, gpuMinSize = 256L))` to

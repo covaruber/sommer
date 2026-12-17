@@ -20,6 +20,17 @@ gpuEngineArguments <- function(workload, solver = "cholmod", inverseMode = 0L,
     preparedIntercept = setup$preparedIntercept)
 }
 
+# SOMMER_TEST_CUDA controls how strict the GPU tests are:
+#   "true"     - CUDA hardware is expected; parity, counters and strict mode all run.
+#   "require"  - CUDA hardware is expected; the explicit-request test fails if the GPU
+#                is unavailable, instead of merely checking the error text.
+#   unset/other - hardware-independent checks only; GPU requests must either succeed
+#                on real hardware or fail with an explicit backend error.
+.gpu_test_mode <- function(){
+  mode <- Sys.getenv("SOMMER_TEST_CUDA", unset = "")
+  if(mode %in% c("true", "require")) mode else ""
+}
+
 test_that("unified solver preserves CPU results with GPU disabled", {
   for(structure in c("ar1", "ar2")){
     workload <- generate_mme_workload(n_ind = 6L, n_levels = 4L,
@@ -39,17 +50,37 @@ test_that("unified solver preserves CPU results with GPU disabled", {
   }
 })
 
-test_that("GPU requests either use CUDA or report an explicit backend error", {
+test_that("explicit GPU requests either use CUDA or fail explicitly", {
+  mode <- .gpu_test_mode()
   workload <- generate_mme_workload(n_ind = 6L, n_levels = 4L,
     structure = "ar1", relationship = "dense", seed = 40L)
+  status <- sommer:::.mmes_gpu_status()
   result <- tryCatch(do.call(sommer:::ai_mme_sp2,
     c(gpuEngineArguments(workload), list(gpu = TRUE, gpuMinSize = 1L))),
     error = identity)
   if(inherits(result, "error")){
-    expect_match(conditionMessage(result), "CUDA|cuBLAS|cuSOLVER|GPU")
+    # A failed request must explain itself; silently falling back to CPU or
+    # reporting a generic error is not acceptable. Calls through mmes() add the
+    # "gpu=TRUE cannot run" prefix; raw ai_mme_sp2() calls surface the native
+    # backend message instead.
+    expect_match(conditionMessage(result),
+      "gpu=TRUE cannot run|CUDA-enabled sommer build|CUDA|cuBLAS|cuSOLVER|GPU")
+    if(identical(mode, "require")){
+      # Strict mode: the GPU must be usable, so this failure is a test failure.
+      fail(paste("SOMMER_TEST_CUDA=require but the explicit GPU request failed:",
+        conditionMessage(result)))
+    }
+    if(isTRUE(status$available)){
+      fail("The GPU was reported available but the explicit request failed: ",
+        conditionMessage(result))
+    }
   }else{
     expect_true(result$gpuDiagnostics$enabled)
     expect_gt(result$gpuDiagnostics$choleskyCalls, 0)
+    if(identical(mode, "require")){
+      expect_gt(result$gpuDiagnostics$triangularSolveCalls, 0)
+      expect_gt(result$gpuDiagnostics$productCalls, 0)
+    }
   }
 })
 
@@ -70,6 +101,36 @@ test_that("CUDA kernels match CPU fits when GPU testing is enabled", {
     expect_gt(candidate$gpuDiagnostics$triangularSolveCalls, 0)
     expect_gt(candidate$gpuDiagnostics$productCalls, 0)
   }
+})
+
+test_that("GPU status diagnostics keep compatible fields and add detail", {
+  status <- sommer:::.mmes_gpu_status()
+  for(field in c("hardware", "libraries", "compiled", "available", "reason")){
+    expect_true(field %in% names(status))
+  }
+  expect_type(status$hardware, "logical")
+  expect_type(status$available, "logical")
+  expect_type(status$reason, "character")
+  # compiled must be TRUE/FALSE once the native status runs; it is NA only
+  # when no hardware was detected and the native call was skipped.
+  if(isTRUE(status$hardware)){
+    expect_type(status$compiled, "logical")
+    expect_type(status$libraries, "logical")
+  }
+  if(isTRUE(status$available)){
+    expect_true(status$compiled)
+    expect_true(status$libraries)
+    # A CUDA build reports the toolkit it was compiled against and the
+    # libraries it loaded, with paths and versions when available.
+    expect_match(status$build, "headers:")
+    if(!is.na(status$libraries) && isTRUE(status$libraries)){
+      expect_true(length(status$paths) >= 1L)
+      expect_true(all(nzchar(status$paths)))
+    }
+  }
+  msg <- sommer:::.mmes_gpu_message(status)
+  expect_type(msg, "character")
+  expect_gt(nchar(msg), 20L)
 })
 
 test_that("GPU controls honor global defaults and explicit per-fit overrides", {
@@ -93,4 +154,27 @@ test_that("GPU controls honor global defaults and explicit per-fit overrides", {
   if(!sommer:::.mmes_gpu_status()$available){
     expect_error(sommer:::.mmes_dispatch(workload$fixed, data=workload$data, control=sommer:::.mmes_control_internal(execution=list(gpu=TRUE), diagnostics=list(verbose=FALSE, dateWarning=FALSE))), "gpu=TRUE cannot run")
   }
+})
+
+test_that("an explicit SOMMER_CUDA_HOME that cannot supply libraries fails explicitly", {
+  # Hardware-independent: a bogus toolkit root must produce an explicit,
+  # actionable backend error rather than a crash or a silent CPU fallback.
+  status <- sommer:::.mmes_gpu_status()
+  skip_if_not(isTRUE(status$hardware),
+    "No NVIDIA hardware; loader failure paths need a GPU to reach the loader")
+  skip_if_not(isTRUE(status$compiled),
+    "This build has no CUDA kernels; the loader failure path is not compiled in")
+  old <- Sys.getenv("SOMMER_CUDA_HOME", unset = NA_character_)
+  on.exit(if(is.na(old)) Sys.unsetenv("SOMMER_CUDA_HOME") else Sys.setenv(SOMMER_CUDA_HOME = old),
+    add = TRUE)
+  Sys.setenv(SOMMER_CUDA_HOME = file.path(tempdir(), "sommer-bogus-cuda"))
+  fresh <- tryCatch(sommer:::mme_gpu_runtime_status(), error = function(error) error)
+  if(inherits(fresh, "error")){
+    expect_match(conditionMessage(fresh), "Cannot load|CUDA")
+  }else{
+    expect_false(isTRUE(fresh$available))
+    expect_match(fresh$reason, "Cannot load|CUDA|SOMMER_CUDA_HOME")
+  }
+  # The status call itself must never crash the session.
+  expect_true(is.list(sommer:::.mmes_gpu_status()))
 })

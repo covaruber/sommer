@@ -13,6 +13,8 @@
 ^figure$
 ^src/.*\.md$
 ^src/Makevars$
+^src/Makevars\.win$
+^src/Makevars\.ucrt$
 ^sommer.*\.tar\.gz$
 ^\.\.Rcheck$
 ^sommer\.Rcheck$

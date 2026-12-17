@@ -53,7 +53,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          chmod +x configure cleanup
+          chmod +x configure cleanup configure.win cleanup.win
           echo "R_BUILD_TAR=tar" >> "$GITHUB_ENV"
       - uses: r-lib/actions/check-r-package@v2
         with:

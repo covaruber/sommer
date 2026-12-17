@@ -24,22 +24,47 @@ CPU-only. No GPU-requested fit silently falls back entirely to CPU.
 
 ## Build
 
-On Linux, install an NVIDIA CUDA toolkit containing cuBLAS, cuSOLVER, and the
-CUDA runtime, plus a compatible NVIDIA driver. Then build from clean objects:
+Install an NVIDIA CUDA toolkit containing cuBLAS, cuSOLVER, and the CUDA
+runtime, plus a compatible NVIDIA driver. CUDA 12 and 13 toolkits are
+supported. Then build from clean objects.
+
+On Linux:
 
 ```sh
 SOMMER_CUDA_HOME=/usr/local/cuda R CMD INSTALL --preclean .
 ```
 
-For nonstandard installations, set `SOMMER_CUDA_CPPFLAGS` and
+On Windows (PowerShell, with Rtools installed):
+
+```powershell
+$env:SOMMER_CUDA_HOME = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.2"
+R CMD INSTALL --preclean .
+```
+
+On Windows, `configure.win` regenerates `src/Makevars.win` from
+`src/Makevars.win.in`; without `SOMMER_CUDA_HOME` it produces the plain CPU
+makefile, so the default Windows build remains CPU-only. The compile check uses
+R's actual Windows C++ compiler and only verifies that the toolkit headers are
+usable; no CUDA import library is linked into `sommer.dll`.
+
+For nonstandard Linux installations, set `SOMMER_CUDA_CPPFLAGS` and
 `SOMMER_CUDA_LIBS` instead. Configure checks compilation and linking, not GPU
 availability. Normal builds do not require CUDA. CUDA libraries are loaded
 dynamically rather than mandatory package dependencies. A CUDA-enabled build
 can attach and fit on CPU even without GPU hardware or CUDA libraries.
-Runtime lookup uses the system loader path, `SOMMER_CUDA_HOME`, and
-`/usr/local/cuda/lib64`. Set the runtime loader path for custom installations.
+
+Runtime lookup on Windows searches, in order: `SOMMER_CUDA_HOME` (its
+`bin\x64` and `bin` directories), then `CUDA_PATH` (same two directories), then
+the standard `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA` roots. The
+exact DLL names are pinned at build time from the toolkit family the headers
+reported (for example CUDA 13 headers pin `cudart64_13.dll`,
+`cublas64_13.dll` and `cusolver64_12.dll`), and sibling dependencies such as
+`cublasLt` are resolved from the same directory without changing the process
+`PATH`. On Linux, lookup uses `SOMMER_CUDA_HOME` (`lib64`, `lib`, `bin`), then
+`CUDA_HOME`, then `/usr/local/cuda/lib64`, with the `.so` suffix pinned from
+the build-time toolkit family.
+
 Changing CUDA build flags requires `--preclean` to avoid stale object files.
-The default Windows build remains CPU-only.
 
 ## Accelerated Operations
 
