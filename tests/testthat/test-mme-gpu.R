@@ -156,25 +156,32 @@ test_that("GPU controls honor global defaults and explicit per-fit overrides", {
   }
 })
 
-test_that("an explicit SOMMER_CUDA_HOME that cannot supply libraries fails explicitly", {
-  # Hardware-independent: a bogus toolkit root must produce an explicit,
-  # actionable backend error rather than a crash or a silent CPU fallback.
-  status <- sommer:::.mmes_gpu_status()
-  skip_if_not(isTRUE(status$hardware),
-    "No NVIDIA hardware; loader failure paths need a GPU to reach the loader")
+test_that("an invalid SOMMER_CUDA_HOME respects platform lookup rules", {
+  # Probe the loader directly: device availability is a separate check.
+  status <- sommer:::mme_gpu_runtime_status()
   skip_if_not(isTRUE(status$compiled),
     "This build has no CUDA kernels; the loader failure path is not compiled in")
   old <- Sys.getenv("SOMMER_CUDA_HOME", unset = NA_character_)
   on.exit(if(is.na(old)) Sys.unsetenv("SOMMER_CUDA_HOME") else Sys.setenv(SOMMER_CUDA_HOME = old),
     add = TRUE)
-  Sys.setenv(SOMMER_CUDA_HOME = file.path(tempdir(), "sommer-bogus-cuda"))
-  fresh <- tryCatch(sommer:::mme_gpu_runtime_status(), error = function(error) error)
-  if(inherits(fresh, "error")){
-    expect_match(conditionMessage(fresh), "Cannot load|CUDA")
-  }else{
-    expect_false(isTRUE(fresh$available))
-    expect_match(fresh$reason, "Cannot load|CUDA|SOMMER_CUDA_HOME")
+  bogus <- tempfile("sommer-bogus-cuda")
+  Sys.setenv(SOMMER_CUDA_HOME = bogus)
+  fresh <- sommer:::mme_gpu_runtime_status()
+  if(.Platform$OS.type == "windows"){
+    expect_false(fresh$libraries)
+    expect_match(fresh$reason, "Cannot load")
+  }else if(isTRUE(status$libraries) &&
+           all(dirname(status$paths) %in% c(".", "/usr/local/cuda/lib64"))){
+    # System loader (including RPATH) and standard toolkit remain usable.
+    expect_true(fresh$libraries)
+    expect_identical(fresh$paths, status$paths)
   }
-  # The status call itself must never crash the session.
-  expect_true(is.list(sommer:::.mmes_gpu_status()))
+  if(isTRUE(fresh$libraries)){
+    expect_length(fresh$paths, 3L)
+    expect_false(any(startsWith(fresh$paths, bogus)))
+  }else{
+    expect_false(fresh$available)
+    expect_identical(fresh$stage, "libraries")
+    expect_match(fresh$reason, "Cannot load|Missing .* symbol")
+  }
 })

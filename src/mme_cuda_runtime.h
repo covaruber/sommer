@@ -169,13 +169,15 @@ public:
       directories.push_back(std::string(home) + "/lib64/");
       directories.push_back(std::string(home) + "/lib/");
       directories.push_back(std::string(home) + "/bin/");
-    } else {
+    }
+    // Keep the historical fallback ahead of any new search locations.
+    directories.push_back("/usr/local/cuda/lib64/");
+    if(!home || !*home){
       const char * cudaPath = std::getenv("CUDA_HOME");
       if(cudaPath && *cudaPath){
         directories.push_back(std::string(cudaPath) + "/lib64/");
         directories.push_back(std::string(cudaPath) + "/lib/");
       }
-      directories.push_back("/usr/local/cuda/lib64/");
     }
     std::string failures;
     for(const std::string & directory : directories){

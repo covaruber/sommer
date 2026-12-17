@@ -65,9 +65,11 @@ exact DLL names are pinned at build time from the toolkit family the headers
 reported (for example CUDA 13 headers pin `cudart64_13.dll`,
 `cublas64_13.dll` and `cusolver64_12.dll`), and sibling dependencies such as
 `cublasLt` are resolved from the same directory without changing the process
-`PATH`. On Linux, lookup uses `SOMMER_CUDA_HOME` (`lib64`, `lib`, `bin`), then
-`CUDA_HOME`, then `/usr/local/cuda/lib64`, with the `.so` suffix pinned from
-the build-time toolkit family.
+`PATH`. On Linux, lookup first uses the system loader (including the build's
+RPATH), then a nonempty `SOMMER_CUDA_HOME` (`lib64`, `lib`, `bin`), then
+`/usr/local/cuda/lib64`. If `SOMMER_CUDA_HOME` is unset or empty, `CUDA_HOME`
+(`lib64`, `lib`) is an additional last resort. Unlike Windows, Linux tries
+unversioned and versioned library names instead of pinning a toolkit family.
 
 Changing CUDA build flags requires `--preclean` to avoid stale object files.
 
