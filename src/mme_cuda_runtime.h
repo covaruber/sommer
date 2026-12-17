@@ -54,18 +54,24 @@
 namespace sommer {
 namespace gpu {
 
-// Family-pinned DLL names captured when the package was built. CUDA 13 pairs
-// cudart/cublas suffix 13 with cusolver suffix 12, and CUDA 12 pairs 12 with
-// 11, so every suffix follows its own compile-time constant instead of being
-// inferred from a single toolkit version. Without SOMMER_HAVE_CUDA the lists
-// stay empty and nothing is ever loaded.
+// Windows DLL names are pinned at build time from the toolkit family the
+// headers reported: CUDA 13 pairs cudart/cublas suffix 13 with cusolver
+// suffix 12, and CUDA 12 pairs 12 with 11, so every suffix follows its own
+// compile-time constant. Without SOMMER_HAVE_CUDA the lists stay empty and
+// nothing is ever loaded.
+//
+// Linux keeps the historical candidate lists: the system loader finds the
+// unversioned or versioned soname of whichever toolkit is installed, so a
+// build is never tied to one family. Pinning sonames there would load the
+// wrong library on distributions or toolkits that use different numbering.
 inline const std::vector<std::string> & runtimeLibraryNames(){
   static const std::vector<std::string> names = []{
 #ifdef SOMMER_HAVE_CUDA
 #ifdef _WIN32
     return std::vector<std::string>{"cudart64_" SOMMER_CUDA_FAMILY_STR ".dll"};
 #else
-    return std::vector<std::string>{"libcudart.so." SOMMER_CUDA_FAMILY_STR};
+    return std::vector<std::string>{"libcudart.so", "libcudart.so.12",
+      "libcudart.so.13", "libcudart.so.11.0"};
 #endif
 #else
     return std::vector<std::string>{};
@@ -80,7 +86,8 @@ inline const std::vector<std::string> & blasLibraryNames(){
 #ifdef _WIN32
     return std::vector<std::string>{"cublas64_" SOMMER_CUBLAS_FAMILY_STR ".dll"};
 #else
-    return std::vector<std::string>{"libcublas.so." SOMMER_CUBLAS_FAMILY_STR};
+    return std::vector<std::string>{"libcublas.so", "libcublas.so.12",
+      "libcublas.so.13", "libcublas.so.11"};
 #endif
 #else
     return std::vector<std::string>{};
@@ -95,7 +102,8 @@ inline const std::vector<std::string> & solverLibraryNames(){
 #ifdef _WIN32
     return std::vector<std::string>{"cusolver64_" SOMMER_CUSOLVER_FAMILY_STR ".dll"};
 #else
-    return std::vector<std::string>{"libcusolver.so." SOMMER_CUSOLVER_FAMILY_STR};
+    return std::vector<std::string>{"libcusolver.so", "libcusolver.so.11",
+      "libcusolver.so.12", "libcusolver.so.10"};
 #endif
 #else
     return std::vector<std::string>{};
@@ -179,7 +187,7 @@ public:
       }
     }
     failure_ = "Cannot load " + label_ + " (" + names_.front() +
-      "). Tried: " + failures + ". Install the CUDA toolkit matching this sommer build and set SOMMER_CUDA_HOME or the loader path.";
+      "). Tried: " + failures + ". Install CUDA runtime, cuBLAS and cuSOLVER and expose their library directory through SOMMER_CUDA_HOME or the system loader path.";
 #endif
   }
   ~Library(){ release(); }

@@ -43,9 +43,12 @@ R CMD INSTALL --preclean .
 
 On Windows, `configure.win` regenerates `src/Makevars.win` from
 `src/Makevars.win.in`; without `SOMMER_CUDA_HOME` it produces the plain CPU
-makefile, so the default Windows build remains CPU-only. The compile check uses
-R's actual Windows C++ compiler and only verifies that the toolkit headers are
-usable; no CUDA import library is linked into `sommer.dll`.
+makefile, so the default Windows build remains CPU-only. An explicit
+`SOMMER_CUDA_HOME` that has no toolkit headers, fails the compile probe, or
+points outside CUDA 12/13 fails the configure run with an actionable message
+instead of silently building CPU-only. The compile check uses R's actual
+Windows C++ compiler and only verifies that the toolkit headers are usable; no
+CUDA import library is linked into `sommer.dll`.
 
 For nonstandard Linux installations, set `SOMMER_CUDA_CPPFLAGS` and
 `SOMMER_CUDA_LIBS` instead. Configure checks compilation and linking, not GPU
@@ -53,9 +56,11 @@ availability. Normal builds do not require CUDA. CUDA libraries are loaded
 dynamically rather than mandatory package dependencies. A CUDA-enabled build
 can attach and fit on CPU even without GPU hardware or CUDA libraries.
 
-Runtime lookup on Windows searches, in order: `SOMMER_CUDA_HOME` (its
-`bin\x64` and `bin` directories), then `CUDA_PATH` (same two directories), then
-the standard `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA` roots. The
+Runtime lookup on Windows: a set `SOMMER_CUDA_HOME` is searched exclusively (its
+`bin\x64` and `bin` directories, then `lib\x64` and `lib`), so a stray system
+CUDA can never be picked up instead. Only when it is unset does the loader fall
+back to `CUDA_PATH` (same two directories) and then the standard
+`C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA` roots. The
 exact DLL names are pinned at build time from the toolkit family the headers
 reported (for example CUDA 13 headers pin `cudart64_13.dll`,
 `cublas64_13.dll` and `cusolver64_12.dll`), and sibling dependencies such as

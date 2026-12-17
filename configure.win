@@ -6,8 +6,10 @@
 # script only generates the standard CPU makefile. When SOMMER_CUDA_HOME is
 # set to a CUDA toolkit root, the script verifies that R's actual Windows
 # C++ compiler can compile against the toolkit headers and records the
-# toolkit family as compile-time constants. No CUDA import library is linked
-# into sommer.dll; the CUDA libraries are loaded at run time by the
+# toolkit family as compile-time constants. An explicit SOMMER_CUDA_HOME that
+# cannot be used fails the configure run with an actionable message; only an
+# unset SOMMER_CUDA_HOME keeps the build CPU-only. No CUDA import library is
+# linked into sommer.dll; the CUDA libraries are loaded at run time by the
 # deterministic loader in src/mme_cuda_runtime.h.
 
 : "${R_HOME:=$(R RHOME)}"
@@ -27,7 +29,9 @@ SOMMER_CUDA_INCLUDE=""
 SOMMER_GPU_METADATA=""
 
 cuda_home="${SOMMER_CUDA_HOME:-}"
+requested_cuda=0
 if [ -n "$cuda_home" ]; then
+  requested_cuda=1
   if command -v cygpath >/dev/null 2>&1; then
     # Convert to a POSIX path so the include directory can be tested with [ -f ].
     posix_home=$(cygpath -u "$cuda_home" 2>/dev/null)
@@ -38,9 +42,17 @@ if [ -n "$cuda_home" ]; then
   for candidate in "${cuda_home}/include"; do
     if [ -f "${candidate}/cuda_runtime_api.h" ]; then include_dir="$candidate"; break; fi
   done
+  if [ -z "$include_dir" ]; then
+    echo "configure.win: SOMMER_CUDA_HOME is set to"
+    echo "configure.win:   ${SOMMER_CUDA_HOME}"
+    echo "configure.win: but ${cuda_home}/include/cuda_runtime_api.h does not exist."
+    echo "configure.win: Point SOMMER_CUDA_HOME at a CUDA toolkit root (the directory"
+    echo "configure.win: containing include/, bin/ and lib/) or unset it for a CPU-only build."
+    exit 1
+  fi
 fi
 
-if [ -n "$include_dir" ]; then
+if [ -n "${include_dir:-}" ]; then
   probe_base="${TMPDIR:-/tmp}/sommer_cuda_win_$$"
   cat > "${probe_base}.cpp" <<'EOF'
 #include <cuda_runtime_api.h>
@@ -70,62 +82,57 @@ EOF
     echo "configure.win: SOMMER_CUDA_HOME is set, but the CUDA toolkit headers at"
     echo "configure.win:   ${include_dir}"
     echo "configure.win: failed to compile with R's C++ compiler ($CXX)."
-    echo "configure.win: CUDA kernels are disabled; CPU fitting remains available."
+    echo "configure.win: Install a working Rtools/C++ toolchain, or unset SOMMER_CUDA_HOME"
+    echo "configure.win: for a CPU-only build."
     if [ -s "$probe_log" ]; then
       echo "configure.win: compiler output:"
       cat "$probe_log"
     fi
     rm -f "$probe_log"
-    cuda_home=""
-    include_dir=""
-    probe_output=""
-  else
-    rm -f "$probe_log"
-    header_version=$(printf '%s\n' "$probe_output" | sed -n 's/^CUDA_HEADER_VERSION //p')
-    cublas_major=$(printf '%s\n' "$probe_output" | sed -n 's/^CUBLAS_VERSION \([0-9]*\) .*/\1/p')
-    cublas_minor=$(printf '%s\n' "$probe_output" | sed -n 's/^CUBLAS_VERSION [0-9]* \([0-9]*\).*/\1/p')
-    solver_major=$(printf '%s\n' "$probe_output" | sed -n 's/^CUSOLVER_VERSION \([0-9]*\) .*/\1/p')
-    solver_minor=$(printf '%s\n' "$probe_output" | sed -n 's/^CUSOLVER_VERSION [0-9]* \([0-9]*\).*/\1/p')
-
-    supported=0
-    if [ "$cublas_major" = "11" ] || [ "$cublas_major" = "12" ] || [ "$cublas_major" = "13" ]; then
-      supported=1
-    fi
-    if [ "$supported" -eq 0 ]; then
-      echo "configure.win: CUDA toolkit at ${cuda_home} reports cuBLAS major $cublas_major,"
-      echo "configure.win: which sommer does not support yet (11, 12 and 13 are supported)."
-      echo "configure.win: CUDA kernels are disabled; CPU fitting remains available."
-      cuda_home=""
-      include_dir=""
-    elif [ "$header_version" -lt 12000 ]; then
-      echo "configure.win: CUDA toolkit at ${cuda_home} is too old (${header_version});"
-      echo "configure.win: CUDA 12 or newer is required. CUDA kernels are disabled."
-      cuda_home=""
-      include_dir=""
-    else
-      # The include directory is emitted as its own quoted makefile variable so
-      # that a toolkit path containing spaces survives make's word splitting.
-      mingw_include=$(cygpath -m "${include_dir}" 2>/dev/null)
-      [ -z "$mingw_include" ] && mingw_include=$(printf '%s\n' "$include_dir" | sed 's|^/\([a-z]\)/|\1:/|')
-      SOMMER_CUDA_CPPFLAGS="-DSOMMER_HAVE_CUDA"
-      SOMMER_CUDA_INCLUDE="-I\"${mingw_include}\""
-      case "$header_version" in
-        130*) cuda_family=13 ;;
-        120*) cuda_family=12 ;;
-        110*) cuda_family=11 ;;
-        *)    cuda_family="" ;;
-      esac
-      # CUDA 13 headers pair cuSOLVER major 12 with cuBLAS family 13, so the
-      # runtime DLL suffixes follow each library's own header family.
-      SOMMER_GPU_METADATA="-DSOMMER_CUDA_FAMILY=\"${cuda_family}\" -DSOMMER_CUDA_HEADER_VERSION=\"${header_version}\" -DSOMMER_CUBLAS_FAMILY=\"${cublas_major}\" -DSOMMER_CUBLAS_VERSION=\"${cublas_major}.${cublas_minor}\" -DSOMMER_CUSOLVER_FAMILY=\"${solver_major}\" -DSOMMER_CUSOLVER_VERSION=\"${solver_major}.${solver_minor}\""
-      echo "configure.win: CUDA kernels enabled for ai_mme_sp2() using ${SOMMER_CUDA_HOME}"
-      echo "configure.win:   headers: CUDA ${header_version}, cuBLAS ${cublas_major}.${cublas_minor}, cuSOLVER ${solver_major}.${solver_minor}"
-      echo "configure.win:   libraries load only on GPU requests; CPU remains the default."
-    fi
+    exit 1
   fi
+  rm -f "$probe_log"
+
+  header_version=$(printf '%s\n' "$probe_output" | sed -n 's/^CUDA_HEADER_VERSION //p')
+  cublas_major=$(printf '%s\n' "$probe_output" | sed -n 's/^CUBLAS_VERSION \([0-9]*\) .*/\1/p')
+  cublas_minor=$(printf '%s\n' "$probe_output" | sed -n 's/^CUBLAS_VERSION [0-9]* \([0-9]*\).*/\1/p')
+  solver_major=$(printf '%s\n' "$probe_output" | sed -n 's/^CUSOLVER_VERSION \([0-9]*\) .*/\1/p')
+  solver_minor=$(printf '%s\n' "$probe_output" | sed -n 's/^CUSOLVER_VERSION [0-9]* \([0-9]*\).*/\1/p')
+
+  # Only CUDA 12 and 13 are supported on Windows; anything else is rejected
+  # with the version actually reported so the message stays actionable.
+  case "$header_version" in
+    120*|130*) supported=1 ;;
+    *)         supported=0 ;;
+  esac
+  if [ "$supported" -eq 0 ]; then
+    echo "configure.win: SOMMER_CUDA_HOME points at a CUDA toolkit that sommer does not"
+    echo "configure.win: support on Windows: reported CUDA ${header_version}, cuBLAS ${cublas_major}.${cublas_minor}."
+    echo "configure.win: CUDA 12 and 13 toolkits are supported. Install one of those and"
+    echo "configure.win: point SOMMER_CUDA_HOME at its root, or unset SOMMER_CUDA_HOME for"
+    echo "configure.win: a CPU-only build."
+    exit 1
+  fi
+
+  # The include directory is emitted as its own quoted makefile variable so
+  # that a toolkit path containing spaces survives make's word splitting.
+  mingw_include=$(cygpath -m "${include_dir}" 2>/dev/null)
+  [ -z "$mingw_include" ] && mingw_include=$(printf '%s\n' "${include_dir}" | sed 's|^/\([a-z]\)/|\1:/|')
+  SOMMER_CUDA_CPPFLAGS="-DSOMMER_HAVE_CUDA"
+  SOMMER_CUDA_INCLUDE="-I\"${mingw_include}\""
+  case "$header_version" in
+    130*) cuda_family=13 ;;
+    *)    cuda_family=12 ;;
+  esac
+  # CUDA 13 headers pair cuSOLVER major 12 with cuBLAS family 13, so the
+  # runtime DLL suffixes follow each library's own header family.
+  SOMMER_GPU_METADATA="-DSOMMER_CUDA_FAMILY=\"${cuda_family}\" -DSOMMER_CUDA_HEADER_VERSION=\"${header_version}\" -DSOMMER_CUBLAS_FAMILY=\"${cublas_major}\" -DSOMMER_CUBLAS_VERSION=\"${cublas_major}.${cublas_minor}\" -DSOMMER_CUSOLVER_FAMILY=\"${solver_major}\" -DSOMMER_CUSOLVER_VERSION=\"${solver_major}.${solver_minor}\""
+  echo "configure.win: CUDA kernels enabled for ai_mme_sp2() using ${SOMMER_CUDA_HOME}"
+  echo "configure.win:   headers: CUDA ${header_version}, cuBLAS ${cublas_major}.${cublas_minor}, cuSOLVER ${solver_major}.${solver_minor}"
+  echo "configure.win:   libraries load only on GPU requests; CPU remains the default."
 fi
 
-if [ -z "$cuda_home" ]; then
+if [ "$requested_cuda" -eq 0 ]; then
   echo "configure.win: CUDA kernels disabled (set SOMMER_CUDA_HOME to a CUDA toolkit root to opt in); CPU fitting remains available."
 fi
 

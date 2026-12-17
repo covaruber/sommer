@@ -101,11 +101,14 @@ $env:SOMMER_CUDA_HOME = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.
 R CMD INSTALL --preclean .
 ```
 
-CUDA 12 and 13 toolkits are supported. The build only compiles against the
-toolkit headers; no CUDA library is linked into `sommer.dll`. The CUDA runtime,
-cuBLAS, and cuSOLVER DLLs are located at run time: `SOMMER_CUDA_HOME` is searched
-first (its `bin\x64` and `bin` directories on Windows), then `CUDA_PATH`, then
-the standard toolkit installation directories.
+CUDA 12 and 13 toolkits are supported; an explicit `SOMMER_CUDA_HOME` that
+cannot be used fails the build with an actionable message. The build only
+compiles against the toolkit headers; no CUDA library is linked into
+`sommer.dll`. The CUDA runtime, cuBLAS, and cuSOLVER DLLs are located at run
+time. On Windows a set `SOMMER_CUDA_HOME` is searched exclusively (its
+`bin\x64` and `bin` directories), so a stray system CUDA can never be picked
+up instead; only when it is unset does the loader fall back to `CUDA_PATH` and
+then the standard toolkit installation directories.
 
 Enable eligible kernels globally with `options(sommer.mme.gpu = TRUE)`, or pass
 `control = mmes_control(execution = list(gpu = TRUE, gpuMinSize = 256L))` to
