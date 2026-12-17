@@ -217,7 +217,8 @@
 }
 
 .mmes_prediction_memory <- function(object, predictionRows, fixedOnly, VarU,
-                                    sed, pairwise, maxMemoryMB){
+                                    sed, pairwise, maxMemoryMB, vcov=TRUE){
+  if(!vcov) return(invisible(NULL)) # diagonal solves are batched within maxMemoryMB
   engineColumns <- if(identical(object$engine, "direct"))
     nrow(object$directInference$X) + ncol(object$directInference$X) else nrow(object$C)
   covarianceCopies <- if(fixedOnly || !VarU) 3 else 10
@@ -239,7 +240,8 @@
 }
 
 .mmes_observed_predictions <- function(object, classify, Dtable, levels,
-                                       VarU, sed, pairwise, maxMemoryMB){
+                                       VarU, sed, pairwise, maxMemoryMB,
+                                       vcov=TRUE){
   if(length(classify) != 1L || is.na(classify) || !nzchar(classify)){
     stop("observed=TRUE requires one categorical fixed-effect classify term in D.",
          call.=FALSE)
@@ -321,7 +323,7 @@
   }
   activeRandom <- !fixedRules & (predictionRules$include | predictionRules$average)
   .mmes_prediction_memory(object, length(selectedGroups), !any(activeRandom), VarU, sed,
-                          pairwise, maxMemoryMB)
+                          pairwise, maxMemoryMB, vcov)
   selectedRows <- match(groupIndices, selectedGroups)
   usedRows <- which(!is.na(selectedRows))
   groupSizes <- tabulate(groupIndices, nbins=length(firstRows))
@@ -522,10 +524,18 @@
 "predict.mmes" <- function(object, Dtable=NULL, D, levels=NULL, sed=FALSE,
                            pairwise=FALSE, adjust="none", df=Inf,
                            PEV=TRUE, VarU=TRUE, observed=FALSE,
-                           maxMemoryMB=NULL, target=NULL, ...){
+                           maxMemoryMB=NULL, target=NULL, vcov=TRUE, ...){
   if(!is.null(target) && !inherits(object,"mmes.glmm.laplace"))
     stop("target currently applies to likelihood and nonlinear predictions; use the existing D/classify interface for Gaussian/PQL mixed models.",
       call.=FALSE)
+  if(length(vcov) != 1L || is.na(vcov) || !is.logical(vcov)){
+    stop("vcov must be TRUE or FALSE.", call.=FALSE)
+  }
+  fullVcov <- vcov # `vcov` is reused below for the prediction covariance matrix
+  if(!vcov && inherits(object,"mmes.glmm.laplace")){
+    stop("vcov=FALSE applies to Gaussian and PQL mixed-model classify predictions; Laplace predictions have no prediction covariance matrix to omit.",
+      call.=FALSE)
+  }
   if(inherits(object, "mmes.glmm.laplace")){
     scope <- .mmes_blas_scope(object$control$execution$blasThreads)
     on.exit(scope$restore(),add=TRUE)
@@ -1023,6 +1033,10 @@
   if(length(observed) != 1L || is.na(observed) || !is.logical(observed)){
     stop("observed must be TRUE or FALSE.", call.=FALSE)
   }
+  if(!fullVcov && (isTRUE(sed) || !isFALSE(pairwise))){
+    stop("sed and pairwise need the full prediction covariance; use vcov=TRUE.",
+         call.=FALSE)
+  }
   if(!is.null(Dtable) && "levels" %in% names(Dtable)){
     stop("Dtable no longer accepts a levels column; supply selections and numeric settings through the levels argument.",
          call.=FALSE)
@@ -1057,7 +1071,7 @@
            "For explicit D matrices use observed=FALSE.", call.=FALSE)
     }
     observedInfo <- .mmes_observed_predictions(object, D, Dtable, levels,
-      VarU, sed, pairwise, maxMemoryMB)
+      VarU, sed, pairwise, maxMemoryMB, fullVcov)
     D <- observedInfo$D
     Dtable <- observedInfo$Dtable
     resolvedLevels <- observedInfo$levels
@@ -1348,40 +1362,61 @@
     !any(D[, seq.int(nFixed + 1L, ncol(D)), drop=FALSE] != 0)
   if(!is.null(object$fixedRank) || identical(object$engine, "direct")){
     .mmes_prediction_memory(object, nrow(D), fixedOnly, VarU, sed, pairwise,
-                            maxMemoryMB)
+                            maxMemoryMB, fullVcov)
   }
   bu <- object$bu
   predicted.value <- D %*% bu
-  solveVcov <- .mmes_vcov_solver(object, maxMemoryMB)
-  vcov <- solveVcov(D)
-  pev <- if(PEV) vcov else NULL
-  varU <- NULL
-  samplingVcov <- NULL
-  if(VarU){
-    .mmes_varu_check(object)
-    if(fixedOnly){
-      varU <- matrix(0, nrow(D), nrow(D))
-      samplingVcov <- vcov
-    }else{
-      randomD <- D
-      if(nFixed) randomD[, seq_len(nFixed)] <- 0
-      prior <- if(identical(object$engine, "direct")) solveVcov(randomD, prior=TRUE) else
-        .mmes_prior_vcov(object, randomD)
-      randomError <- solveVcov(randomD)
-      varU <- prior - randomError
-      varU <- (varU + t(varU))/2
-      fixedD <- D
-      if(nFixed < ncol(D)) fixedD[, seq.int(nFixed + 1L, ncol(D))] <- 0
-      fixedSampling <- solveVcov(fixedD)
-      samplingVcov <- fixedSampling + varU
+  if(fullVcov){
+    solveVcov <- .mmes_vcov_solver(object, maxMemoryMB)
+    vcov <- solveVcov(D)
+    pev <- if(PEV) vcov else NULL
+    varU <- NULL
+    samplingVcov <- NULL
+    if(VarU){
+      .mmes_varu_check(object)
+      if(fixedOnly){
+        varU <- matrix(0, nrow(D), nrow(D))
+        samplingVcov <- vcov
+      }else{
+        randomD <- D
+        if(nFixed) randomD[, seq_len(nFixed)] <- 0
+        prior <- if(identical(object$engine, "direct")) solveVcov(randomD, prior=TRUE) else
+          .mmes_prior_vcov(object, randomD)
+        randomError <- solveVcov(randomD)
+        varU <- prior - randomError
+        varU <- (varU + t(varU))/2
+        fixedD <- D
+        if(nFixed < ncol(D)) fixedD[, seq.int(nFixed + 1L, ncol(D))] <- 0
+        fixedSampling <- solveVcov(fixedD)
+        samplingVcov <- fixedSampling + varU
+      }
     }
+    std.error <- sqrt(diag(vcov))
+    pevDiagonal <- diag(vcov)
+    varUDiagonal <- if(is.null(varU)) rep(NA_real_, nrow(D)) else diag(varU)
+  }else{
+    # Diagonals only: the k x k covariance matrices are never formed.
+    solveDiagonal <- .mmes_diag_solver(object, maxMemoryMB)
+    pevDiagonal <- solveDiagonal(D)
+    std.error <- sqrt(pevDiagonal)
+    varUDiagonal <- rep(NA_real_, nrow(D))
+    if(VarU){
+      .mmes_varu_check(object)
+      if(fixedOnly){
+        varUDiagonal <- rep(0, nrow(D))
+      }else{
+        randomD <- D
+        if(nFixed) randomD[, seq_len(nFixed)] <- 0
+        varUDiagonal <- solveDiagonal(randomD, prior=TRUE) - solveDiagonal(randomD)
+      }
+    }
+    vcov <- pev <- varU <- samplingVcov <- NULL
   }
-  std.error <- sqrt(diag(vcov))
   predictionIds <- rownames(D)
   if(is.null(predictionIds)) predictionIds <- as.character(seq_len(nrow(D)))
   pvals <- data.frame(id=predictionIds, predicted.value=predicted.value[,1],
-                      std.error=std.error, pev=diag(vcov),
-                      var.u=if(is.null(varU)) rep(NA_real_, nrow(D)) else diag(varU))
+                      std.error=std.error, pev=pevDiagonal,
+                      var.u=varUDiagonal)
   if(is.character(classify)){colnames(pvals)[1] <- classify}
   out <- list(pvals=pvals,D=D,vcov=vcov,PEV=pev,VarU=varU,
               sampling.vcov=samplingVcov,Dtable=Dtable,levels=resolvedLevels)

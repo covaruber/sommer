@@ -7,7 +7,7 @@
 \usage{
 \method{predict}{mmes}(object, Dtable=NULL, D, levels=NULL, sed=FALSE,
         pairwise=FALSE, adjust="none", df=Inf, PEV=TRUE, VarU=TRUE,
-        observed=FALSE, maxMemoryMB=NULL, target=NULL, \dots)
+        observed=FALSE, maxMemoryMB=NULL, target=NULL, vcov=TRUE, \dots)
 }
 \arguments{
  \item{object}{a mixed model of class \code{"mmes"}}
@@ -88,7 +88,7 @@
  \item{PEV}{Logical, default \code{TRUE}. Return the full target prediction-error
  covariance as \code{PEV} and its diagonal as \code{pvals$pev}. When
  \code{FALSE}, only these additional outputs are omitted; \code{vcov} and
- \code{std.error} remain available for compatibility.}
+ \code{std.error} remain available for compatibility (unless \code{vcov=FALSE}).}
  \item{VarU}{Logical, default \code{TRUE}. Return the sampling covariance of
  the random contribution as \code{VarU}, its diagonal as \code{pvals$var.u},
  and the sampling covariance of the entire predictor as \code{sampling.vcov}.
@@ -128,10 +128,26 @@
  and requested SED/pairwise workspace. It is an allocation safeguard, not a
  bound on total process memory or sparse factorization fill-in.
  Exceeding the budget raises an error suggesting fewer levels or smaller
- explicit contrast batches. \code{PEV=FALSE} does not eliminate the mandatory
- full \code{vcov}. Increase the budget only when memory is available.
- Direct predictions additionally check observation-space factorization,
- relationship covariance and contrast workspace against this budget.}
+ explicit contrast batches. \code{PEV=FALSE} does not eliminate the full
+ \code{vcov}; use \code{vcov=FALSE} for that. Increase the budget only when
+ memory is available. Direct predictions additionally check observation-space
+ factorization, relationship covariance and contrast workspace against this
+ budget. With \code{vcov=FALSE} the budget instead sets the number of
+ contrasts solved at a time, so large prediction tables are not rejected by
+ the covariance-output estimate.}
+ \item{vcov}{Logical, default \code{TRUE}, which returns the full target
+ prediction-error covariance \code{vcov} and, when requested, \code{PEV},
+ \code{VarU} and \code{sampling.vcov}. With \code{FALSE} only the diagonals
+ are computed: \code{pvals} keeps the same columns (\code{std.error},
+ \code{pev}, and \code{var.u} when \code{VarU=TRUE}) with the same values up
+ to rounding, while \code{vcov}, \code{PEV}, \code{VarU} and
+ \code{sampling.vcov} are \code{NULL}. No prediction-by-prediction matrix is
+ formed, so the storage that is quadratic in the number of predictions is
+ avoided and the work is one forward sparse solve per prediction. This pays
+ off for large classify tables, for example thousands of cells from
+ \code{D="Env:Name"}, and does not change the predicted values. It cannot be
+ combined with \code{sed} or \code{pairwise}, which need covariances between
+ predictions, and does not apply to Laplace predictions.}
  \item{\dots}{Further arguments to be passed.}
 }
 \details{
@@ -236,6 +252,21 @@
   A fixed-only prediction has zero \code{VarU}, but generally nonzero
   \code{sampling.vcov} and PEV. Random-only predictions satisfy
   \eqn{L_uGL_u'=\mathrm{PEV}+\mathrm{VarU}}.
+
+  \strong{Standard errors without the covariance matrices.} The default
+  forms \code{vcov}, with memory and time quadratic in the number of
+  predictions, although \code{std.error} only needs its diagonal. With
+  \code{vcov=FALSE} the diagonals are computed directly. For a Henderson fit
+  with sparse Cholesky factor \eqn{C=P'LL'P}, the diagonal of
+  \eqn{DC^{-1}D'} (times \code{Cscale}) is the column sums of squares of
+  \eqn{L^{-1}PD'}: one forward substitution with a sparse right-hand side,
+  without a backward solve or a dense coefficient-by-prediction matrix.
+  The diagonal of \code{VarU} is the prior diagonal of the random contrasts,
+  evaluated the same way with the precision factor of each random term,
+  minus their error diagonal. Contrasts are solved in batches sized by
+  \code{maxMemoryMB}. Direct fits obtain the same diagonals from batches of
+  their usual solver. If the Cholesky factorization is unavailable, the
+  usual solver is used on each batch, with the same results.
 
   The implementation evaluates full, random-only and fixed-only contrasts using
   one operation-local factorization in the selected formulation. Prior products use the term structure
@@ -365,7 +396,8 @@
 
   \item{pvals}{the table of predictions according to the specified arguments.}
   
-  \item{vcov}{The full target prediction-error covariance, always returned.}
+  \item{vcov}{The full target prediction-error covariance. It is \code{NULL}
+  when \code{vcov=FALSE}; the same diagonals are still in \code{pvals}.}
   \item{PEV}{When requested, identical to \code{vcov}; its diagonal is
   \code{pvals$pev}.}
   \item{VarU}{When requested, sampling covariance of the predicted random
@@ -431,6 +463,13 @@ p$levels[["N"]]
 
 p2 <- predict(m3, D="N", Dtable=p$Dtable, levels=p$levels)
 all.equal(p$D, p2$D)
+
+## Standard errors only, without forming the covariance matrices. The
+## columns of pvals match the default output.
+light <- predict(m3, D="N", vcov=FALSE)
+light$pvals
+all.equal(light$pvals, predict(m3, D="N")$pvals)
+is.null(light$vcov)
 
 ## Covariances of the requested linear combinations
 p <- predict(m3, D="N", Dtable=Dt, PEV=TRUE, VarU=TRUE)

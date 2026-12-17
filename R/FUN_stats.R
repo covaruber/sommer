@@ -547,6 +547,143 @@ postPEV <- function(object, mode = 1L){
   }
 }
 
+## Diagonal-only counterpart of .mmes_vcov_solver()/.mmes_prior_vcov(). With the
+## sparse Cholesky C = P'LL'P, diag(D C^-1 D') is the column sums of squares of
+## L^-1 P D', so no backward solve and no k x k matrix are needed. Contrasts are
+## processed in batches bounded by maxMemoryMB; any numerical problem falls
+## back to the exact solver in row batches, with the same diagonals.
+.mmes_diag_batches <- function(rows, size){
+  if(!rows) return(list())
+  split(seq_len(rows), ceiling(seq_len(rows) / max(1, size)))
+}
+
+.mmes_cholesky_or_null <- function(M){
+  tryCatch(Matrix::Cholesky(Matrix::forceSymmetric(M, uplo="L"),
+                            perm=TRUE, LDL=FALSE),
+           error=function(e) NULL, warning=function(w) NULL)
+}
+
+# L^-1 P B for a coefficient x contrast matrix B
+.mmes_half_solve <- function(factor, B){
+  Matrix::solve(factor, Matrix::solve(factor, B, system="P"), system="L")
+}
+
+# column sums of squares without an elementwise sparse product
+.mmes_column_squares <- function(S){
+  if(methods::is(S, "dgCMatrix")){
+    S@x <- S@x^2
+    return(as.numeric(Matrix::colSums(S)))
+  }
+  as.numeric(Matrix::colSums(S^2))
+}
+
+.mmes_diag_solver <- function(object, maxMemoryMB=NULL){
+  .mmes_require_coefficient_matrix(object)
+  maxMemoryMB <- .mmes_direct_memory(object, maxMemoryMB)
+  budget <- 1e6 * maxMemoryMB / 8
+  direct <- identical(object$engine, "direct")
+  if(direct) .mmes_require_direct_inference(object)
+  nEquations <- if(direct) nrow(object$directInference$X) +
+    ncol(object$directInference$X) else nrow(object$C)
+  exactSize <- max(1, floor(min(budget / (3 * nEquations), sqrt(budget / 4))))
+  exact <- NULL
+  exactSolver <- function(){
+    if(is.null(exact)) exact <<- .mmes_vcov_solver(object, maxMemoryMB)
+    exact
+  }
+  precision <- NULL
+  exactDiagonal <- function(D, prior){
+    out <- numeric(nrow(D))
+    if(!nrow(D)) return(out)
+    if(direct || !prior) exactSolver()
+    queue <- .mmes_diag_batches(nrow(D), exactSize)
+    while(length(queue)){
+      rows <- queue[[1L]]
+      queue <- queue[-1L]
+      block <- D[rows, , drop=FALSE]
+      covariance <- tryCatch(
+        if(!prior) exactSolver()(block) else if(direct)
+          exactSolver()(block, prior=TRUE) else {
+            if(is.null(precision)) precision <<- .mmes_random_precision(object)
+            .mmes_prior_vcov(object, block, precision)
+          }, error=function(e) e)
+      if(inherits(covariance, "error")){
+        # the direct solver checks its own workspace for each batch; retry with half the rows
+        if(!direct || length(rows) < 2L ||
+           !grepl("exceeds denseMemoryMB", conditionMessage(covariance), fixed=TRUE)){
+          stop(covariance)
+        }
+        half <- seq_len(ceiling(length(rows) / 2))
+        queue <- c(list(rows[half], rows[-half]), queue)
+        next
+      }
+      out[rows] <- diag(covariance)
+    }
+    out
+  }
+  if(direct){
+    return(function(D, prior=FALSE) exactDiagonal(D, prior))
+  }
+  factor <- .mmes_cholesky_or_null(object$C)
+  # sum_pq Sigma[p,q] diag(D_p G D_q'), with G^-1 the term precision
+  priorDiagonal <- function(D){
+    out <- numeric(nrow(D))
+    precision <- .mmes_random_precision(object)
+    for(index in seq_along(object$uList)){
+      ranges <- object$partitions[[index]]
+      columns <- unlist(lapply(seq_len(nrow(ranges)), function(coordinate){
+        seq.int(ranges[coordinate,1], ranges[coordinate,2])
+      }), use.names=FALSE)
+      if(!any(D[,columns,drop=FALSE] != 0)) next
+      Sigma <- object$theta[[index]]
+      dimension <- object$covStruct[[index]]$dim
+      if(!identical(dim(Sigma), c(dimension, dimension))){
+        Sigma <- covmatrix_mmes(object, index, se=FALSE, max.dim=dimension)$covariance
+      }
+      termFactor <- .mmes_cholesky_or_null(precision[[index]])
+      if(is.null(termFactor)) return(NULL)
+      size <- max(1, floor(budget / ((2 + nrow(ranges)) * nrow(precision[[index]]))))
+      blocks <- lapply(seq_len(nrow(ranges)), function(coordinate){
+        t(to_sparse(D[, seq.int(ranges[coordinate,1], ranges[coordinate,2]), drop=FALSE]))
+      })
+      for(rows in .mmes_diag_batches(nrow(D), size)){
+        solved <- lapply(blocks, function(block){
+          .mmes_half_solve(termFactor, block[, rows, drop=FALSE])
+        })
+        for(first in seq_along(solved)){
+          for(second in seq_along(solved)){
+            product <- if(first == second) .mmes_column_squares(solved[[first]]) else
+              as.numeric(Matrix::colSums(solved[[first]] * solved[[second]]))
+            out[rows] <- out[rows] + Sigma[first,second] * product
+          }
+        }
+      }
+    }
+    out
+  }
+  errorDiagonal <- function(D){
+    design <- .mmes_engine_contrast(object, D)
+    if(!is.null(object$coefficientMap)) design <- design %*% object$coefficientMap
+    design <- t(to_sparse(design))
+    out <- numeric(ncol(design))
+    size <- max(1, floor(budget / (3 * nEquations)))
+    for(rows in .mmes_diag_batches(ncol(design), size)){
+      solved <- .mmes_half_solve(factor, design[, rows, drop=FALSE])
+      out[rows] <- object$Cscale * .mmes_column_squares(solved)
+    }
+    out
+  }
+  function(D, prior=FALSE){
+    if(!nrow(D)) return(numeric())
+    if(!is.null(factor)){
+      fast <- tryCatch(if(prior) priorDiagonal(D) else errorDiagonal(D),
+                       error=function(e) NULL, warning=function(w) NULL)
+      if(!is.null(fast) && all(is.finite(fast))) return(fast)
+    }
+    exactDiagonal(D, prior)
+  }
+}
+
 .mmes_henderson_vcov <- function(object, contrasts){
   solve <- .mmes_vcov_solver(object)
   lapply(contrasts, solve)

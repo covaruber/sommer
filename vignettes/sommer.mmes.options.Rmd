@@ -549,11 +549,58 @@ Observed combinations can still produce a large dense covariance.
 `maxMemoryMB` defaults to the fitted dense memory budget (1000 MB otherwise)
 and checks estimated prediction workspace before constructing grouped
 contrasts or solving. Restrict `levels` or use smaller explicit contrast
-batches if necessary. `PEV = FALSE` does not remove the mandatory `vcov`.
+batches if necessary. `PEV = FALSE` does not remove the full `vcov`; when only
+the diagonals are needed, use `vcov = FALSE` (next section).
 
 This option is not supported with PQL, solve mode, conditional FA, factor
 scores, observation rotation or compression; these combinations fail
 explicitly rather than silently ignore the rank policy.
+
+## Prediction standard errors without the covariance matrix
+
+By default `predict()` returns the full prediction-error covariance `vcov`
+(`k x k` for `k` predictions), even though `pvals$std.error` only needs its
+diagonal. For large classify tables, such as thousands of `Env:Name` cells, that
+matrix dominates time and memory. Set `vcov = FALSE` to compute only the
+diagonals:
+
+```{r, eval=FALSE}
+full  <- predict(fit, D = "Env:Name")                 # default: vcov, PEV and VarU matrices
+light <- predict(fit, D = "Env:Name", vcov = FALSE)   # diagonals only
+
+all.equal(full$pvals, light$pvals)  # same columns and values up to rounding
+is.null(light$vcov)                 # TRUE: vcov, PEV, VarU and sampling.vcov are NULL
+```
+
+`pvals` keeps `predicted.value`, `std.error`, `pev` and, with `VarU = TRUE`,
+`var.u`. The matrices are returned as `NULL`. Nothing else about the
+prediction changes: `D`, `Dtable`, `levels`, `PEV` and `VarU` mean what they
+did before, and `PEV = FALSE`, `VarU = FALSE` still save work.
+
+For Henderson fits with sparse Cholesky factor `C = P'LL'P`, the diagonal of
+`D C^-1 D'` is the column sums of squares of `L^-1 P D'`. This needs one
+forward substitution with a sparse right-hand side, no backward solve, and
+never builds a `k x k` or a dense coefficient-by-prediction matrix. The
+diagonal of `var.u` uses the same kernel with each random term's precision
+factor. Contrasts are processed in batches whose size follows `maxMemoryMB`,
+so a small budget makes the calculation slower rather than failing, provided
+the factorization itself fits in the budget. Direct fits use batches of their
+usual solver, which are halved when a batch exceeds the workspace check, and an
+unavailable Cholesky factorization falls back to the usual solver in batches,
+with the same results.
+
+`vcov = FALSE` cannot be combined with `sed = TRUE` or `pairwise`, because
+differences need the covariance between predictions, and it does not apply to
+Laplace predictions. Use the default when those matrices are required.
+
+As an illustration, on a simulated `gen + gen:env` trial (5,942 equations) with
+4,800 `gen:env` cells on one thread, `predict(fit, D = "gen:env")` took 7.9
+seconds and a peak process memory of 2.1 GB, while adding `vcov = FALSE` took
+1.9 seconds and 0.6 GB, with `std.error`, `pev` and `var.u` agreeing to about
+1e-15. For a dense single-site GBLUP with 1,000 genotypes the times were 3.7
+and 0.9 seconds. The saving grows with the number of predictions and is
+small for short tables; the building of the classify design itself is the same
+in both modes.
 
 ## Conditional FA: reusable posterior moments with AI or EM
 

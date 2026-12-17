@@ -1445,6 +1445,15 @@ version 4.4.90 (2026-10-13)
    Gaussian likelihoods now include original-scale normalization across engines.
    These changes alter previously reported likelihoods and information criteria.
 
+ + predict() for mmes gains vcov=TRUE. With vcov=FALSE, pvals (predicted.value,
+   std.error, pev and var.u) are computed from diagonals only, without the
+   prediction-by-prediction covariance matrices; vcov, PEV, VarU and
+   sampling.vcov are NULL. Henderson fits use the column sums of squares of
+   L^-1 P D' from one sparse forward substitution; direct fits and unusable
+   factorizations use the usual solver in batches bounded by maxMemoryMB.
+   The default is unchanged. sed, pairwise and Laplace predictions need the
+   full covariance and do not accept vcov=FALSE.
+
 ######################
 ## PENDINGS AND PRIORITIES
 + unify output of LMM, GLM, GNLM

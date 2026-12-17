@@ -252,6 +252,11 @@ Dt[3,c("average","include")]=TRUE
 ppfa <- predict(ansFA2, D="Env:Name", Dtable = Dt)
 head(ppfa$pvals)
 
+# for large Env:Name tables, vcov=FALSE returns the same pvals (predictions,
+# standard errors, PEV and var.u) without forming the k x k covariance matrices
+ppfa_light <- predict(ansFA2, D="Env:Name", Dtable = Dt, vcov=FALSE)
+all.equal(ppfa$pvals, ppfa_light$pvals)
+
 ```
 
 If needed, loadings and factor scores can be extracted with the `loadings_mmes()` and `scores_mmes()` functions. The second implementation below uses the reduced rank implementation available with the `rrm()` function to estimate loadings through REML and we use a diagonal term (dsm) to fit the environment specific variances.

@@ -89,7 +89,9 @@ mappings and final IRLS weights in observation space, not Henderson
 `output$panelSize` bounds diagonal covariance panels;
 `execution$denseMemoryMB` guards post-fit workspace (or prediction's
 `maxMemoryMB` override). Full coefficient covariance requires quadratic storage,
-but diagonal PEV does not. No native factor pointers are stored in the fit.
+but diagonal PEV does not. For many predictions, `predict(..., vcov=FALSE)`
+returns the same `pvals` without forming the prediction covariance matrices.
+No native factor pointers are stored in the fit.
 PQL prediction covariance is a link-scale working-model approximation conditional
 on fitted covariance parameters; coefficient contrasts do not automatically add
 formula offsets. Gaussian direct predictions also support `VarU` and
