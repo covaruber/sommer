@@ -92,13 +92,40 @@ On Linux:
 
 ```sh
 SOMMER_CUDA_HOME=/path/to/cuda R CMD INSTALL --preclean .
+
+```
+From R (recommended on Windows, no shell involved):
+
+```r
+Sys.setenv(SOMMER_CUDA_HOME = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v13.2")
+remotes::install_github("covaruber/sommer")
 ```
 
-On Windows (PowerShell, with Rtools installed):
+On Windows (PowerShell, with Rtools installed), invoke R with the extension:
+`R` is shadowed there by a built-in alias for `Invoke-History`, so the bare
+`R CMD INSTALL` form does not reach R.
 
 ```powershell
 $env:SOMMER_CUDA_HOME = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.2"
-R CMD INSTALL --preclean .
+R.exe CMD INSTALL --preclean .
+```
+
+From a local source checkout (current directory):
+
+```powershell
+R.exe CMD INSTALL --preclean .
+```
+
+Or from a source tarball, entirely inside R:
+
+```r
+install.packages("sommer_<version>.tar.gz", repos = NULL, type = "source")
+```
+
+Windows users with several R versions installed should confirm that the
+`R.exe` on PATH (or the one behind RGui/RStudio) is the version whose Rtools
+toolchain they intend to build against; the package installs into the library
+of the R that runs the install, not necessarily the one used day to day.
 ```
 
 CUDA 12 and 13 toolkits are supported; an explicit `SOMMER_CUDA_HOME` that
